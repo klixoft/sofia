@@ -1,0 +1,478 @@
+"""Sofia's main loop: MRM poll -> queue -> build sessions -> Telegram -> feedback -> approval."""
+import os
+import signal
+import time
+import uuid
+
+from . import config, runner, transcribe
+from .telegram import Telegram, TelegramError
+
+PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
+IDLE_STATES = ("review", "question", "failed", "approved")
+FAST_FAIL_SECONDS = 90   # a build that dies this fast means a broken setup, not a bad brief
+
+
+def log(*parts):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), *parts, flush=True)
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except (OSError, TypeError):
+        return False
+
+
+class Sofia:
+    def __init__(self, cfg=None, state=None, tg=None):
+        self.cfg = cfg or config.load_config()
+        self.state = state or config.load_state()
+        self.tg = tg or Telegram(self.cfg["telegram_token"], self.cfg["api_base"])
+        self.procs = {}   # ticket_id or "poll" -> Popen (None for a run adopted after a restart)
+        self.chat = self.cfg["chat_id"]
+
+    # ---------- telegram helpers ----------
+
+    def say(self, text, ticket=None, buttons=None, silent=False):
+        """Write to a ticket's topic (or to the group itself when ticket is None)."""
+        thread = ticket.get("thread_id") if ticket else None
+        reply_to = None
+        if ticket and not thread:
+            reply_to = ticket.get("root_message")   # group without topics: keep one reply chain
+        try:
+            ids = self.tg.send(self.chat, text, thread_id=thread, reply_to=reply_to, buttons=buttons,
+                               silent=silent)
+        except TelegramError as e:
+            log("telegram send failed:", e)
+            return []
+        if ticket:
+            for mid in ids:
+                self.state["messages"][str(mid)] = ticket["id"]
+            if ids and not ticket.get("root_message"):
+                ticket["root_message"] = ids[0]
+        return ids
+
+    def allowed(self, user_id):
+        return user_id in (self.cfg.get("allowed_user_ids") or [])
+
+    # ---------- incoming ----------
+
+    def handle_update(self, upd):
+        if "callback_query" in upd:
+            return self.on_button(upd["callback_query"])
+        msg = upd.get("message")
+        if not msg or msg.get("chat", {}).get("id") != self.chat:
+            return
+        sender = msg.get("from", {})
+        if sender.get("is_bot") or not self.allowed(sender.get("id")):
+            return
+        text = (msg.get("text") or msg.get("caption") or "").strip()
+        ticket = self.ticket_of(msg)
+        if text.startswith("/"):
+            return self.on_command(text.split()[0].split("@")[0].lower(), ticket)
+        if not ticket:
+            if text or msg.get("voice"):
+                self.say("Напишите правки в теме нужного тикета. Команды: /status /pause /resume /poll")
+            return
+        feedback = self.message_to_text(msg, text, ticket)
+        if not feedback:
+            return
+        ticket.setdefault("inbox", []).append(feedback)
+        if ticket["id"] in self.procs:
+            self.say("Приняла. Передам, как только закончится текущий шаг.", ticket)
+        else:
+            self.say("Приняла, передаю в работу.", ticket)
+
+    def ticket_of(self, msg):
+        tid = self.state["threads"].get(str(msg.get("message_thread_id")))
+        if not tid and msg.get("reply_to_message"):
+            tid = self.state["messages"].get(str(msg["reply_to_message"].get("message_id")))
+        return self.state["tickets"].get(tid) if tid else None
+
+    def message_to_text(self, msg, text, ticket):
+        """Turn a Telegram message (text / voice / photo / file) into text for the session."""
+        parts = [text] if text else []
+        folder = config.path("runs", ticket["id"], "inbox")
+        os.makedirs(folder, exist_ok=True)
+        voice = msg.get("voice") or msg.get("audio") or msg.get("video_note")
+        try:
+            if voice:
+                audio = self.tg.download(voice["file_id"],
+                                         os.path.join(folder, "%s.ogg" % msg["message_id"]))
+                spoken = transcribe.transcribe(self.cfg, audio)
+                if not spoken:
+                    self.say("Голосовые я пока не расшифровываю. Напишите, пожалуйста, текстом.", ticket)
+                    return None
+                self.say("Расшифровка: " + spoken, ticket)
+                parts.append(spoken)
+            attachment = None
+            if msg.get("photo"):
+                attachment = (msg["photo"][-1]["file_id"], "%s.jpg" % msg["message_id"])
+            elif msg.get("document"):
+                name = os.path.basename(msg["document"].get("file_name") or "file")
+                attachment = (msg["document"]["file_id"], "%s-%s" % (msg["message_id"], name))
+            if attachment:
+                saved = self.tg.download(attachment[0], os.path.join(folder, attachment[1]))
+                parts.append("The user attached a file, look at it: " + saved)
+        except (TelegramError, OSError) as e:
+            log("attachment failed:", e)
+            self.say("Не смогла получить вложение (%s)." % e, ticket)
+        return "\n".join(parts).strip() or None
+
+    def on_command(self, cmd, ticket=None):
+        if cmd == "/status":
+            return self.say(self.status_text(), ticket)
+        if cmd == "/pause":
+            self.state["paused"] = True
+            return self.say("Пауза: новые тикеты не беру. Текущие сессии и правки продолжаются.", ticket)
+        if cmd == "/resume":
+            self.state["paused"] = False
+            return self.say("Продолжаю брать тикеты.", ticket)
+        if cmd == "/list":
+            text, buttons = self.list_text()
+            return self.say(text, ticket, buttons=buttons)
+        if cmd == "/poll":
+            self.state["last_poll"] = 0
+            return self.say("Проверяю MRM.", ticket)
+        return self.say("Команды: /status — что в работе, /list — что не запущено, /pause — не брать "
+                        "новые, /resume — продолжить, /poll — проверить MRM сейчас.", ticket)
+
+    def on_button(self, cq):
+        if not self.allowed(cq.get("from", {}).get("id")):
+            return
+        data = cq.get("data") or ""
+        msg = cq.get("message") or {}
+        note = None
+        if data == "takeall":
+            taken = [t for t in self.state["tickets"].values() if t["state"] == "backlog"]
+            for t in taken:
+                t["state"] = "queued"
+            note = "Взяла в очередь: %d" % len(taken)
+            self.tg.clear_buttons(self.chat, msg.get("message_id"))
+        elif data.startswith("take:"):
+            t = self.state["tickets"].get(data[5:])
+            if t and t["state"] in ("backlog", "hold"):
+                t["state"] = "queued"
+                note = "В очереди: " + t["title"][:150]
+            else:
+                note = "Уже взят"
+        elif data.startswith("ap:"):
+            t = self.state["tickets"].get(data[3:])
+            if t:
+                t["state"] = "approved"
+                t["approved_at"] = time.time()
+                self.tg.clear_buttons(self.chat, msg.get("message_id"))
+                self.say("Одобрено ✅\nСсылка: %s\nСмените статус тикета в MRM на Waiting Review и "
+                         "добавьте ссылку — пока я этого не умею." % (t.get("link") or "—"), t)
+                note = "Одобрено"
+        try:
+            self.tg.answer_callback(cq["id"], note)
+        except TelegramError as e:
+            log("answer_callback failed:", e)
+
+    def status_text(self):
+        groups = {}
+        for t in self.state["tickets"].values():
+            groups.setdefault(t["state"], []).append(t["title"])
+        lines = ["Пауза ⏸" if self.state["paused"] else "Работаю ▶"]
+        for key, label in (("running", "В работе"), ("question", "Жду вашего ответа"),
+                           ("review", "На проверке у вас"), ("failed", "С ошибкой")):
+            for title in groups.get(key, []):
+                lines.append("%s: %s" % (label, title))
+        now = time.time()
+        for t in self.state["tickets"].values():
+            if t["state"] == "running":
+                lines.append("  · %s — идёт %d мин, активность %d мин назад" % (
+                    t["title"][:40], (now - t.get("started", now)) / 60,
+                    (now - t.get("last_activity", t.get("started", now))) / 60))
+        lines.append("В очереди: %d · не взято: %d · ждут brief ready: %d · одобрено: %d" % (
+            len(groups.get("queued", [])), len(groups.get("backlog", [])),
+            len(groups.get("hold", [])), len(groups.get("approved", []))))
+        if self.state.get("last_poll"):
+            lines.append("MRM проверен: " + time.strftime("%H:%M", time.localtime(self.state["last_poll"])))
+        return "\n".join(lines)
+
+    # ---------- MRM poll ----------
+
+    def maybe_poll(self):
+        if "poll" in self.procs or self.state["paused"]:
+            return
+        if time.time() - self.state.get("last_poll", 0) < self.cfg["poll_minutes"] * 60:
+            return
+        self.state["last_poll"] = time.time()
+        out = config.path("runs", "poll.json")
+        try:
+            self.procs["poll"] = runner.start(runner.poll_cmd(self.cfg), config.home(), out)
+        except OSError as e:
+            self.poll_problem("не могу запустить Claude Code: %s" % e)
+
+    def poll_problem(self, text):
+        log("poll problem:", text)
+        if self.state.get("poll_error") != text:   # say it once, not every hour
+            self.state["poll_error"] = text
+            self.say("Не получилось проверить MRM: " + text)
+
+    def finish_poll(self, exit_code):
+        out = config.path("runs", "poll.json")
+        result = runner.read_result(out)
+        tickets = ((result or {}).get("structured_output") or {}).get("tickets")
+        if tickets is None:
+            why = (result or {}).get("result") or runner.tail(out + ".log") or "код %s" % exit_code
+            return self.poll_problem(str(why)[:500])
+        self.state["poll_error"] = None
+        first = not self.state["first_poll_done"]
+        fresh, listed = [], set()
+        for item in tickets:
+            tid = item.get("ticket_id")
+            if not tid:
+                continue
+            listed.add(tid)
+            fields = {"title": item.get("title") or tid, "priority": item.get("priority"),
+                      "due_date": item.get("due_date"), "reason": item.get("reason"),
+                      "brief_ready": bool(item.get("am_brief_ready"))}
+            known = self.state["tickets"].get(tid)
+            if known:
+                known.update(fields)
+                if known["state"] == "hold" and self.kind(known)[1]:
+                    known["state"] = "queued"
+                    self.say("Бриф готов — беру в работу: %s" % known["title"])
+                continue
+            record = dict(fields, id=tid, inbox=[], runs=0, first_seen=time.time())
+            record["state"] = "backlog" if first else ("queued" if self.kind(record)[1] else "hold")
+            self.state["tickets"][tid] = record
+            fresh.append(record)
+        for t in self.state["tickets"].values():
+            t["listed"] = t["id"] in listed   # still Assigned to you in MRM right now
+        self.state["first_poll_done"] = True
+        log("poll: %d tickets, %d new" % (len(tickets), len(fresh)))
+        if first and fresh:
+            self.say("В MRM уже есть %d тикетов %s. Какие взять в работу? Новые дальше беру сама: "
+                     "proactive сразу, RFP — когда у него появится brief ready."
+                     % (len(fresh), self.cfg["mrm_status"]), buttons=self.take_buttons(fresh, True))
+        held = [t for t in fresh if t["state"] == "hold"]
+        if held:
+            self.say("Новые тикеты ждут brief ready:\n" + "\n".join(
+                "%s — %s" % (self.kind(t)[0], t["title"]) for t in held))
+
+    @staticmethod
+    def kind(t):
+        """-> (label, may Sofia start it herself). Proactive: always. Anything else: brief ready."""
+        reason = (t.get("reason") or "").lower()
+        if reason == "proactive":
+            return "🟢 proactive", True
+        name = "RFP" if reason == "rfp" else "без типа"
+        if t.get("brief_ready"):
+            return "📄 %s · brief ready" % name, True
+        return "⏳ %s · бриф не готов" % name, False
+
+    def take_buttons(self, tickets, with_all=False):
+        tickets = sorted(tickets, key=self.order)
+        buttons = [("Взять все (%d)" % len(tickets), "takeall")] if with_all else []
+        return buttons + [("%s %s" % (self.kind(t)[0].split()[0], t["title"])[:60], "take:" + t["id"])
+                          for t in tickets[:90]]
+
+    def list_text(self):
+        """Tickets Sofia knows about but has not started, with their type and brief mark."""
+        waiting = [t for t in self.state["tickets"].values()
+                   if t["state"] in ("backlog", "hold") and t.get("listed", True)]
+        if not waiting:
+            return "Нет тикетов, ожидающих запуска.", None
+        waiting.sort(key=self.order)
+        lines = ["Не запущены (%d). Нажмите, чтобы взять:" % len(waiting)]
+        for t in waiting:
+            lines.append("%s — %s · %s · срок %s" % (self.kind(t)[0], t["title"],
+                                                    t.get("priority") or "—", t.get("due_date") or "—"))
+        return "\n".join(lines), self.take_buttons(waiting)
+
+    # ---------- build sessions ----------
+
+    @staticmethod
+    def order(t):
+        return (PRIORITY.get((t.get("priority") or "").lower(), 2), t.get("due_date") or "9999",
+                t.get("first_seen", 0))
+
+    def running_builds(self):
+        return [k for k in self.procs if k != "poll"]
+
+    def schedule(self):
+        free = self.cfg["max_parallel"] - len(self.running_builds())
+        tickets = self.state["tickets"].values()
+        with_feedback = [t for t in tickets
+                         if t.get("inbox") and t["id"] not in self.procs and t["state"] in IDLE_STATES]
+        for t in sorted(with_feedback, key=self.order):
+            if free <= 0:
+                return
+            self.start_run(t, "\n\n".join(t["inbox"]))
+            free -= 1
+        if self.state["paused"]:
+            return
+        for t in sorted([t for t in tickets if t["state"] == "queued"], key=self.order):
+            if free <= 0:
+                return
+            self.start_run(t, None)
+            free -= 1
+
+    def start_run(self, t, feedback):
+        resume = bool(t.get("built"))
+        if resume:
+            prompt = "Message from the user (Telegram):\n" + feedback
+        else:
+            t["session_id"] = str(uuid.uuid4())
+            prompt = runner.build_prompt(t, self.cfg)
+            if feedback:
+                prompt += "\n\nMessage from the user (Telegram):\n" + feedback
+            if not t.get("thread_id") and not t.get("root_message"):
+                try:
+                    t["thread_id"] = self.tg.create_topic(self.chat, t["title"])
+                    self.state["threads"][str(t["thread_id"])] = t["id"]
+                except TelegramError as e:
+                    log("no topic for", t["title"], "-", e)   # plain group: reply chains instead
+                self.say("Взяла в работу: %s\nПриоритет: %s · срок: %s" % (
+                    t["title"], t.get("priority") or "—", t.get("due_date") or "—"), t)
+        t["inbox"] = []
+        t["runs"] = t.get("runs", 0) + 1
+        t["out"] = config.path("runs", t["id"], "run-%d.json" % t["runs"])
+        t["started"] = time.time()
+        for key in ("checked_at", "progress_at", "progress_text", "stall_warned"):
+            t.pop(key, None)
+        try:
+            proc = runner.start(runner.build_cmd(self.cfg, t, prompt, resume),
+                                self.cfg["workspace"], t["out"])
+        except OSError as e:
+            t["state"] = "failed"
+            self.say("Не могу запустить Claude Code: %s" % e, t)
+            self.trip("Claude Code не запускается: %s" % e)
+            return
+        t["state"] = "running"
+        t["pid"] = proc.pid
+        self.procs[t["id"]] = proc
+        log("started", "resume" if resume else "build", t["title"], "pid", proc.pid)
+
+    def trip(self, why):
+        """Stop taking new tickets when the setup itself is broken."""
+        if not self.state["paused"]:
+            self.state["paused"] = True
+            self.say("Останавливаю очередь: %s\nИсправьте и отправьте /resume." % why)
+
+    def reap(self):
+        for key in list(self.procs):
+            proc = self.procs[key]
+            ticket = self.state["tickets"].get(key)
+            if proc is not None:
+                code = proc.poll()
+                done = code is not None
+            else:
+                code, done = None, not pid_alive(ticket and ticket.get("pid"))
+            if not done:
+                if ticket:
+                    self.heartbeat(ticket)
+                limit = self.cfg["run_timeout_minutes"] * 60
+                if ticket and time.time() - ticket.get("started", 0) > limit:
+                    self.kill(ticket)
+                    del self.procs[key]
+                    ticket["state"] = "failed"
+                    self.say("Сессия работала дольше %d минут, я её остановила. "
+                             "Напишите сюда, чтобы продолжить." % self.cfg["run_timeout_minutes"], ticket)
+                continue
+            del self.procs[key]
+            if key == "poll":
+                self.finish_poll(code)
+            elif ticket:
+                self.finish_run(ticket, code)
+
+    def heartbeat(self, t):
+        """Report progress in the topic every few minutes; warn when the session goes silent."""
+        now = time.time()
+        if now - t.get("checked_at", t.get("started", now)) < 60:
+            return
+        t["checked_at"] = now
+        last, text = runner.progress(t.get("session_id"))
+        last = last or t.get("started", now)
+        t["last_activity"] = last
+        minutes = int((now - t.get("started", now)) / 60)
+        silent_for = int((now - last) / 60)
+        if silent_for >= self.cfg["stall_minutes"]:
+            if not t.get("stall_warned"):
+                t["stall_warned"] = True
+                self.say("⚠️ Сессия молчит уже %d мин — возможно, зависла. Жду дальше; остановлю сама "
+                         "через %d мин работы. Идёт %d мин." % (
+                             silent_for, self.cfg["run_timeout_minutes"], minutes), t)
+            return
+        if t.get("stall_warned"):
+            t["stall_warned"] = False
+            self.say("Сессия снова работает.", t, silent=True)
+        if now - t.get("progress_at", t.get("started", now)) < self.cfg["progress_minutes"] * 60:
+            return
+        t["progress_at"] = now
+        if text and text != t.get("progress_text"):
+            t["progress_text"] = text
+            self.say("⏳ %d мин · %s" % (minutes, text), t, silent=True)
+        else:
+            self.say("⏳ %d мин · работаю, последняя активность %d мин назад" % (minutes, silent_for),
+                     t, silent=True)
+
+    def kill(self, ticket):
+        try:
+            os.killpg(ticket["pid"], signal.SIGTERM)
+        except (OSError, TypeError, KeyError):
+            pass
+
+    def finish_run(self, t, code):
+        result = runner.read_result(t["out"])
+        status, link, text = runner.parse_answer(result, code)
+        log("finished", t["title"], "->", status, "exit", code)
+        if link:
+            t["link"] = link
+        if status == "failed":
+            t["state"] = "failed"
+            detail = text or runner.tail(t["out"] + ".log") or "код завершения %s" % code
+            self.say("Не получилось ❌\n%s\n\nНапишите сюда, чтобы я попробовала ещё раз." % detail[:1500], t)
+            if not t.get("built") and time.time() - t.get("started", 0) < FAST_FAIL_SECONDS:
+                self.trip("сессия упала сразу после запуска (%s)" % detail[:200])
+            return
+        t["built"] = True
+        if status == "question":
+            t["state"] = "question"
+            self.say("%s\n\n❓ Ответьте в этой теме." % text, t)
+            return
+        t["state"] = "review"
+        body = text + ("\n\n🔗 " + t["link"] if t.get("link") else "")
+        self.say(body + "\n\nПравки — текстом или голосом в этой теме.", t,
+                 buttons=[("✅ Одобрить", "ap:" + t["id"])])
+
+    # ---------- loop ----------
+
+    def adopt(self):
+        """After a restart: keep watching runs that are still alive, flag the ones that died."""
+        for t in self.state["tickets"].values():
+            if t["state"] != "running" or t["id"] in self.procs:
+                continue
+            if pid_alive(t.get("pid")):
+                self.procs[t["id"]] = None
+            else:
+                self.finish_run(t, None)
+
+    def tick(self, tg_timeout=20):
+        try:
+            updates = self.tg.get_updates(self.state["offset"], timeout=tg_timeout)
+        except TelegramError as e:
+            log("telegram:", e)
+            updates = []
+            time.sleep(min(tg_timeout, 5))
+        for upd in updates:
+            self.state["offset"] = upd["update_id"] + 1
+            try:
+                self.handle_update(upd)
+            except Exception as e:   # one bad message must not stop Sofia
+                log("update failed:", repr(e))
+        self.reap()
+        self.maybe_poll()
+        self.schedule()
+        config.save_state(self.state)
+
+    def run(self):
+        log("Sofia started; workspace", self.cfg["workspace"])
+        self.adopt()
+        while True:
+            self.tick()

@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Pretends to be `claude -p`: records how it was called and prints a canned JSON result."""
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
+    f.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
+prompt = args[args.index("-p") + 1]
+if "--json-schema" in args:
+    tickets = json.load(open(os.environ["FAKE_TICKETS"]))
+    print(json.dumps({"type": "result", "is_error": False, "result": "ok",
+                      "structured_output": {"tickets": tickets}}))
+elif "BROKEN" in prompt:
+    print(json.dumps({"type": "result", "is_error": True,
+                      "result": "Failed to authenticate: OAuth session expired"}))
+    sys.exit(1)
+elif "--resume" in args:
+    print(json.dumps({"type": "result", "is_error": False, "session_id": args[args.index("--resume") + 1],
+                      "result": "Исправила заголовок.\nSOFIA_STATUS: done\nSOFIA_LINK: https://flow.example/c/1"}))
+elif "ASKS" in prompt:
+    print(json.dumps({"type": "result", "is_error": False,
+                      "result": "Какое видео использовать?\nSOFIA_STATUS: question"}))
+else:
+    print(json.dumps({"type": "result", "is_error": False,
+                      "result": "Кампания готова. Заглушка: видео.\nSOFIA_STATUS: done\nSOFIA_LINK: https://flow.example/c/1"}))

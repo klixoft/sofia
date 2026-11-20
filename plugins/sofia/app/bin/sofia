@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs Sofia from wherever this folder is.
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$DIR" && exec python3 -m sofia "$@"

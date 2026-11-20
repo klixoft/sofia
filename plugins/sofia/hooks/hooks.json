@@ -1,0 +1,16 @@
+{
+  "description": "sofia: keeps ~/.sofia/app equal to the installed plugin, so the dispatcher and its autostart always run from one stable path.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/session_start.sh\" 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

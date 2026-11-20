@@ -1,0 +1,189 @@
+"""Starts Claude Code in the background and reads what it answered."""
+import glob
+import json
+import os
+import re
+import subprocess
+
+# Added to every build session. It changes nothing in banner-kit: it only tells the
+# session how to talk to a person who is not at the computer.
+PROTOCOL = """You are run by Sofia, an unattended dispatcher. Nobody is at this computer.
+The user reads ONLY your final message of each turn, in Telegram, on a phone, and answers there.
+- Never use AskUserQuestion or wait for a click. If you truly cannot continue without the user,
+  end the turn with the question in your final message.
+- A thin brief is not a reason to ask: research the brand's site and fill the gaps yourself.
+- Final message: Russian, plain text, short, no markdown tables. List stand-ins and open gaps.
+- The very last lines of every final message must be exactly:
+SOFIA_STATUS: done | question | failed
+SOFIA_LINK: <the Flow campaign link, when one exists>"""
+
+POLL_SCHEMA = {
+    "type": "object",
+    "properties": {"tickets": {"type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "ticket_id": {"type": "string"}, "title": {"type": "string"},
+            "priority": {"type": "string"}, "due_date": {"type": ["string", "null"]},
+            "reason": {"type": ["string", "null"]}, "am_brief_ready": {"type": "boolean"}},
+        "required": ["ticket_id", "title"]}}},
+    "required": ["tickets"],
+}
+
+
+def poll_prompt(cfg):
+    return (
+        "Call the tool mcp__%s__list_tickets (load it with ToolSearch if it is deferred) with "
+        "space='%s', designer='me', status='%s', limit=100. Return every ticket it lists "
+        "(ticket_id, title, priority, due_date, reason, am_brief_ready) exactly as the tool gives "
+        "them, nothing invented. Call no other tools and "
+        "change nothing." % (cfg["mrm_server"], cfg["mrm_space"], cfg["mrm_status"]))
+
+
+def build_prompt(ticket, cfg):
+    return (
+        "/banner-kit:banner-brief MRM ticket \"%(title)s\" (ticket_id %(id)s, priority %(priority)s, "
+        "due %(due)s).\n"
+        "Take the brief from the MRM connector (tools mcp__%(server)s__get_brief and "
+        "mcp__%(server)s__ticket_attachments, load them with ToolSearch) for this ticket_id. If the brief contains a Google Drive link, the file behind it is the main "
+        "brief: open it and build from it. If there is no such link, the brief text is all the "
+        "information there is. Build the campaign and put it into Flow."
+        % {"title": ticket["title"], "id": ticket["id"], "server": cfg["mrm_server"],
+           "priority": ticket.get("priority") or "-", "due": ticket.get("due_date") or "-"})
+
+
+def poll_cmd(cfg):
+    cmd = [cfg["claude_bin"], "-p", poll_prompt(cfg), "--output-format", "json",
+           "--json-schema", json.dumps(POLL_SCHEMA),
+           "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
+           "--no-session-persistence",
+           "--allowedTools", "mcp__%s__list_tickets" % cfg["mrm_server"]]
+    if cfg.get("poll_model"):
+        cmd += ["--model", cfg["poll_model"]]
+    return cmd + list(cfg.get("extra_poll_args") or [])
+
+
+def build_cmd(cfg, ticket, prompt, resume):
+    cmd = [cfg["claude_bin"], "-p", prompt, "--output-format", "json",
+           "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
+           "--append-system-prompt", PROTOCOL]
+    if resume:
+        cmd += ["--resume", ticket["session_id"]]
+    else:
+        cmd += ["--session-id", ticket["session_id"], "--name", "Sofia · " + ticket["title"]]
+    if cfg.get("chrome"):
+        cmd.append("--chrome")
+    if cfg.get("build_model"):
+        cmd += ["--model", cfg["build_model"]]
+    return cmd + list(cfg.get("extra_build_args") or [])
+
+
+def start(cmd, cwd, out_path):
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    out = open(out_path, "wb")
+    err = open(out_path + ".log", "wb")
+    try:
+        return subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                start_new_session=True)
+    finally:
+        out.close()
+        err.close()
+
+
+def read_result(out_path):
+    """The last JSON object Claude Code printed, or None."""
+    try:
+        with open(out_path, encoding="utf-8", errors="replace") as f:
+            raw = f.read().strip()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+        for line in reversed(raw.splitlines()):
+            try:
+                data = json.loads(line)
+                break
+            except ValueError:
+                continue
+    if isinstance(data, list):
+        results = [d for d in data if isinstance(d, dict) and d.get("type") == "result"]
+        data = results[-1] if results else None
+    return data if isinstance(data, dict) else None
+
+
+def tail(file_path, limit=600):
+    try:
+        with open(file_path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()[-limit:]
+    except OSError:
+        return ""
+
+
+STATUS_RE = re.compile(r"^\s*SOFIA_STATUS:\s*(\w+)\s*$", re.M | re.I)
+LINK_RE = re.compile(r"^\s*SOFIA_LINK:\s*(\S+)\s*$", re.M | re.I)
+
+
+def parse_answer(result, exit_code):
+    """-> (status, link, text). status: done | question | failed."""
+    if not result:
+        return "failed", None, ""
+    text = result.get("result") or ""
+    if not isinstance(text, str):
+        text = json.dumps(text, ensure_ascii=False)
+    status_m = STATUS_RE.search(text)
+    link_m = LINK_RE.search(text)
+    link = link_m.group(1) if link_m and link_m.group(1).startswith("http") else None
+    clean = LINK_RE.sub("", STATUS_RE.sub("", text)).strip()
+    if result.get("is_error") or exit_code not in (0, None):
+        return "failed", link, clean
+    status = status_m.group(1).lower() if status_m else ("done" if link else "question")
+    if status not in ("done", "question", "failed"):
+        status = "question"
+    return status, link, clean
+
+
+def transcript_path(session_id):
+    """Where Claude Code keeps this session's own record of its work."""
+    base = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
+    found = glob.glob(os.path.join(base, "projects", "*", session_id + ".jsonl"))
+    return found[0] if found else None
+
+
+def progress(session_id):
+    """-> (time of the session's last sign of life, what it last said or did).
+
+    Reads only files Claude Code already writes, so watching costs no tokens.
+    """
+    main = transcript_path(session_id) if session_id else None
+    if not main:
+        return None, None
+    files = [main] + glob.glob(os.path.join(main[:-len(".jsonl")], "**", "*.jsonl"), recursive=True)
+    last = max(os.path.getmtime(f) for f in files if os.path.exists(f))
+    said = did = None
+    try:
+        with open(main, "rb") as f:
+            f.seek(max(0, os.path.getsize(main) - 400000))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return last, None
+    for line in reversed(lines):
+        try:
+            msg = json.loads(line).get("message") or {}
+        except (ValueError, AttributeError):
+            continue
+        if msg.get("role") != "assistant" or not isinstance(msg.get("content"), list):
+            continue
+        for block in reversed(msg["content"]):
+            if block.get("type") == "text" and block.get("text", "").strip() and not said:
+                said = block["text"].strip()
+            elif block.get("type") == "tool_use" and not did:
+                did = (block.get("input") or {}).get("description")
+        if said:
+            break
+    text = said or did
+    if text:
+        text = STATUS_RE.sub("", LINK_RE.sub("", text)).strip()[:500]
+    return last, text

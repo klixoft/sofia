@@ -1,0 +1,88 @@
+"""Settings and state of Sofia. Everything lives in one folder: ~/.sofia (or $SOFIA_HOME)."""
+import json
+import os
+import tempfile
+
+DEFAULTS = {
+    "telegram_token": "",
+    "chat_id": None,                 # the Telegram group Sofia writes to
+    "allowed_user_ids": [],          # only these people can command Sofia
+    "workspace": "~/Documents/Automotivebanner",
+    "max_parallel": 4,               # projects built at the same time
+    "poll_minutes": 60,              # how often MRM is checked
+    "mrm_server": "claude_ai_MRM",   # the MRM connector's name inside Claude Code
+    "mrm_space": "Design Mockups",
+    "mrm_status": "Assigned",
+    "claude_bin": "claude",
+    "build_model": None,             # None = Claude Code's own default
+    "poll_model": "haiku",
+    "permission_mode": "auto",
+    "chrome": True,
+    "run_timeout_minutes": 240,
+    "progress_minutes": 10,          # how often a running session reports in its topic
+    "stall_minutes": 20,             # silence after which Sofia warns that a session may be stuck
+    "extra_build_args": [],
+    "extra_poll_args": [],
+    "transcribe_cmd": None,          # e.g. ["my-tool", "{file}"]; None = voice notes are not read
+    "api_base": "https://api.telegram.org",
+}
+
+
+def home():
+    return os.path.expanduser(os.environ.get("SOFIA_HOME", "~/.sofia"))
+
+
+def path(*parts):
+    return os.path.join(home(), *parts)
+
+
+def write_json(file_path, data, private=False):
+    """Atomic write, so a crash never leaves half a file."""
+    os.makedirs(os.path.dirname(file_path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(file_path), suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    if private:
+        os.chmod(tmp, 0o600)
+    os.replace(tmp, file_path)
+
+
+def read_json(file_path, default):
+    try:
+        with open(file_path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    cfg.update(read_json(path("config.json"), {}))
+    cfg["workspace"] = os.path.expanduser(cfg["workspace"])
+    return cfg
+
+
+def save_config(cfg):
+    stored = {k: v for k, v in cfg.items() if k in DEFAULTS and v != DEFAULTS[k]}
+    write_json(path("config.json"), stored, private=True)
+
+
+EMPTY_STATE = {
+    "offset": 0,            # Telegram update offset
+    "paused": False,
+    "last_poll": 0,
+    "first_poll_done": False,
+    "tickets": {},          # ticket_id -> record
+    "threads": {},          # str(message_thread_id) -> ticket_id
+    "messages": {},         # str(message_id) -> ticket_id (for groups without topics)
+}
+
+
+def load_state():
+    state = json.loads(json.dumps(EMPTY_STATE))
+    state.update(read_json(path("state.json"), {}))
+    return state
+
+
+def save_state(state):
+    write_json(path("state.json"), state)
