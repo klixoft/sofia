@@ -103,6 +103,8 @@ class FlowTest(unittest.TestCase):
         self.spin(lambda: self.state("t-high") == "review")
         builds = [c for c in self.claude_calls() if "--json-schema" not in c["args"]]
         self.assertIn('/banner-kit:banner-brief MRM ticket "High Brand"', builds[0]["args"][1])
+        self.assertIn("`source_brief`", builds[0]["args"][1])      # the client's original brief
+        self.assertIn("`source_links`", builds[0]["args"][1])      # with all its links
         self.assertEqual(builds[0]["cwd"], os.path.realpath(self.tmp))
         self.spin(lambda: self.state("t-low") == "review")
         high = tickets["t-high"]

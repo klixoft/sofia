@@ -44,9 +44,18 @@ def build_prompt(ticket, cfg):
         "/banner-kit:banner-brief MRM ticket \"%(title)s\" (ticket_id %(id)s, priority %(priority)s, "
         "due %(due)s).\n"
         "Take the brief from the MRM connector (tools mcp__%(server)s__get_brief and "
-        "mcp__%(server)s__ticket_attachments, load them with ToolSearch) for this ticket_id. If the brief contains a Google Drive link, the file behind it is the main "
-        "brief: open it and build from it. If there is no such link, the brief text is all the "
-        "information there is. Build the campaign and put it into Flow."
+        "mcp__%(server)s__ticket_attachments, load them with ToolSearch) for this ticket_id.\n"
+        "The brief is the client's ORIGINAL one: the field `source_brief` of get_brief (the "
+        "client's or seller's own words) together with every link in `source_links` and the "
+        "ticket's attachments. The field `content` is an AI rewrite of it: do not build from it "
+        "and take no copy, formats or features from it.\n"
+        "Read `source_brief` whole, from its first line to its last, and open every link of "
+        "`source_links` and every link written in the text itself. An RFP keeps the link to the "
+        "Google document with the full brief at the very beginning or at the very end of "
+        "`source_brief`: that document is the main brief, open it and build from it. If "
+        "`source_brief_truncated` is true, say so in your final message. If there is no link at "
+        "all, the `source_brief` text is all the information there is.\n"
+        "Build the campaign and put it into Flow."
         % {"title": ticket["title"], "id": ticket["id"], "server": cfg["mrm_server"],
            "priority": ticket.get("priority") or "-", "due": ticket.get("due_date") or "-"})
 
