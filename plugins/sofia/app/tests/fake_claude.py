@@ -21,6 +21,9 @@ elif "BROKEN" in prompt:
     print(json.dumps({"type": "result", "is_error": True,
                       "result": "Failed to authenticate: OAuth session expired"}))
     sys.exit(1)
+elif "STALLS" in prompt and "--resume" not in args:
+    print(json.dumps({"type": "result", "is_error": False,
+                      "result": "Идёт загрузка во Flow — жду отчёт публикатора со ссылкой."}))
 elif "--resume" in args:
     print(json.dumps({"type": "result", "is_error": False, "session_id": args[args.index("--resume") + 1],
                       "result": "Исправила заголовок.\nSOFIA_STATUS: done\nSOFIA_LINK: https://flow.example/c/1"}))

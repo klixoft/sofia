@@ -15,6 +15,12 @@ HELPER_TIMEOUT = 600     # an MRM poll or hand-in that runs this long is stuck
 ALERT_REPEAT = 1800      # the same alert is not repeated more often than this
 TELEGRAM_GAP = 300       # a Telegram outage this long is reported when it ends
 FAST_FAIL_SECONDS = 90   # a build that dies this fast means a broken setup, not a bad brief
+MAX_NUDGES = 2           # a session that stopped without its status lines is continued this many times
+NUDGE = ("Sofia (automatic, not the user): your last turn ended WITHOUT the SOFIA_STATUS line, so the "
+         "work is not finished and nobody was told anything. Check what is done (the campaign in Flow, "
+         "the subagents' results), finish what is left yourself, and end with the full final message, "
+         "the SOFIA_STATUS line and the campaign's PREVIEW link in SOFIA_LINK. Do not end the turn while "
+         "a subagent is still running.")
 
 
 def log(*parts):
@@ -429,9 +435,11 @@ class Sofia:
             self.start_run(t, None)
             free -= 1
 
-    def start_run(self, t, feedback):
+    def start_run(self, t, feedback, nudge=False):
         resume = bool(t.get("built"))
-        if resume:
+        if nudge:
+            prompt = NUDGE
+        elif resume:
             prompt = "Message from the user (Telegram):\n" + feedback
         else:
             t["session_id"] = str(uuid.uuid4())
@@ -593,6 +601,19 @@ class Sofia:
                 self.trip("сессия упала сразу после запуска (%s)" % detail[:200])
             return
         t["built"] = True
+        if status == "unfinished":
+            # the session stopped mid-work (no status line, no link): continue it, do not leave the
+            # user looking at "waiting for the publisher…" (Cars.com 2026-11-21)
+            if t.get("nudges", 0) < MAX_NUDGES and not self.state.get("paused"):
+                t["nudges"] = t.get("nudges", 0) + 1
+                log("unfinished", t["title"], "-> continue", t["nudges"])
+                self.start_run(t, "", nudge=True)
+                return
+            t["state"] = "question"
+            self.say("Сессия остановилась, не закончив работу и не прислав ссылку ⚠️\nПоследнее, что она "
+                     "написала:\n%s\n\nНапишите сюда «продолжай», чтобы я довела до конца." % text[:1200], t)
+            return
+        t.pop("nudges", None)
         if status == "question":
             t["state"] = "question"
             self.say("%s\n\n❓ Ответьте в этой теме." % text, t)

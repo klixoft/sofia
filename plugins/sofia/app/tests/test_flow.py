@@ -155,6 +155,18 @@ class FlowTest(unittest.TestCase):
         from sofia import config
         self.assertEqual(config.load_state()["tickets"]["t-high"]["state"], "approved")
 
+    def test_a_session_that_stops_midway_is_continued(self):
+        """No SOFIA_STATUS line and no link = the session stopped in the middle: Sofia resumes it herself."""
+        self.set_tickets([{"ticket_id": "st", "title": "STALLS Brand"}])
+        self.spin(lambda: "st" in self.sofia.state["tickets"])
+        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:st", "message": {"message_id": 1}})
+        self.spin(lambda: self.state("st") == "review")
+        t = self.sofia.state["tickets"]["st"]
+        self.assertEqual(t["link"], "https://flow.example/c/1")
+        nudges = [c for c in self.claude_calls() if "--resume" in c["args"] and "Sofia (automatic" in c["args"][1]]
+        self.assertEqual(len(nudges), 1)
+        self.assertFalse(any("жду отчёт публикатора" in m["text"] for m in self.fake.sent()))
+
     def test_restart_builds_a_taken_ticket_from_scratch(self):
         self.set_tickets([{"ticket_id": "r", "title": "Again Brand"}])
         self.spin(lambda: "r" in self.sofia.state["tickets"])

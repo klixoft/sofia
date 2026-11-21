@@ -13,6 +13,9 @@ The user reads ONLY your final message of each turn, in Telegram, on a phone, an
   end the turn with the question in your final message.
 - A thin brief is not a reason to ask: research the brand's site and fill the gaps yourself.
 - Final message: Russian, plain text, short, no markdown tables. List stand-ins and open gaps.
+- Your turn ends ONLY when the work is finished or you truly need the user. While a subagent or a
+  background task is still running, do not write a final message ("waiting for the publisher…"): wait
+  for it in the same turn. Sofia reads the end of a turn as the end of your work.
 - The link you give is the campaign's PREVIEW (demo) page that only shows the banners:
   get_campaign -> demoLink, https://flow.sofiapulse.com/demo/<company>/campaign/<id>. Never the
   editor address (/campaigns-v2/<id>, it opens the campaign for editing), never an /api/ address.
@@ -130,9 +133,12 @@ def start(cmd, cwd, out_path):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     out = open(out_path, "wb")
     err = open(out_path + ".log", "wb")
+    # `claude -p` stops background subagents 10 minutes after the session's last message and exits
+    # (2026-11-21, Cars.com: the publisher was cut mid-check, no link was sent). 0 = wait for them.
+    env = dict(os.environ, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="0")
     try:
         return subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                start_new_session=True)
+                                start_new_session=True, env=env)
     finally:
         out.close()
         err.close()
@@ -185,7 +191,10 @@ LINK_RE = re.compile(r"^\s*SOFIA_LINK:\s*(\S+)\s*$", re.M | re.I)
 
 
 def parse_answer(result, exit_code):
-    """-> (status, link, text). status: done | question | failed."""
+    """-> (status, link, text). status: done | question | failed | unfinished.
+
+    unfinished = the session ended its turn WITHOUT the SOFIA_STATUS line and without a link: it
+    stopped in the middle ("waiting for the publisher…"), it did not ask the user anything."""
     if not result:
         return "failed", None, ""
     text = result.get("result") or ""
@@ -197,8 +206,8 @@ def parse_answer(result, exit_code):
     clean = LINK_RE.sub("", STATUS_RE.sub("", text)).strip()
     if result.get("is_error") or exit_code not in (0, None):
         return "failed", link, clean
-    status = status_m.group(1).lower() if status_m else ("done" if link else "question")
-    if status not in ("done", "question", "failed"):
+    status = status_m.group(1).lower() if status_m else ("done" if link else "unfinished")
+    if status not in ("done", "question", "failed", "unfinished"):
         status = "question"
     return status, link, clean
 
