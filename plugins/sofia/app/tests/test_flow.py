@@ -167,7 +167,7 @@ class FlowTest(unittest.TestCase):
         self.sofia.tick(tg_timeout=0)
         self.assertEqual(self.fake.sent()[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "rs:r")
         # on pause it still starts, in the same topic, as a new session and not a --resume
-        self.sofia.state["paused"] = True
+        self.sofia.state["paused"], self.sofia.state["paused_by"] = True, "user"
         self.fake.push(message={"message_id": 701, "chat": {"id": CHAT}, "from": {"id": USER},
                                 "message_thread_id": topic, "text": "/restart"})
         self.spin(lambda: t.get("runs") == 2 and self.state("r") == "review")
@@ -181,7 +181,7 @@ class FlowTest(unittest.TestCase):
 
     def test_ticket_taken_by_button_starts_on_pause(self):
         self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
-        self.sofia.state["paused"] = True
+        self.sofia.state["paused"], self.sofia.state["paused_by"] = True, "user"
         self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:t-low", "message": {"message_id": 1}})
         self.spin(lambda: self.state("t-low") == "review")
         self.assertEqual(self.state("t-high"), "backlog")   # the rest still waits for /resume
@@ -221,6 +221,31 @@ class FlowTest(unittest.TestCase):
             self.sofia.tick(tg_timeout=0)
         self.assertEqual(sorted(t["state"] for t in self.sofia.state["tickets"].values()), ["failed", "queued"])
         self.assertTrue(any("Останавливаю очередь" in m["text"] for m in self.fake.sent()))
+
+    def test_usage_limit_stops_the_rest_until_ready(self):
+        self.set_tickets([{"ticket_id": "a", "title": "LIMITED one"}, {"ticket_id": "b", "title": "Second"},
+                          {"ticket_id": "c", "title": "LIMITED third"}])
+        self.spin(lambda: len(self.sofia.state["tickets"]) == 3)
+        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "takeall", "message": {"message_id": 1}})
+        self.spin(lambda: self.sofia.state["paused"])
+        for _ in range(5):
+            self.sofia.tick(tg_timeout=0)
+        self.assertEqual([self.state(k) for k in "abc"], ["failed", "queued", "queued"])   # the rest wait
+        alerts = [m["text"] for m in self.fake.sent() if "Лимит Claude исчерпан" in m["text"]]
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("weekly limit", alerts[0])
+        self.assertIn("/ready", alerts[0])
+        # a project the user picks by hand still starts; on the limit it only reports in its topic
+        self.sofia.restart(self.sofia.state["tickets"]["c"])
+        self.spin(lambda: self.state("c") == "failed")
+        self.assertEqual(self.state("b"), "queued")
+        self.assertEqual(len([m for m in self.fake.sent() if "Лимит Claude исчерпан" in m["text"]]), 1)
+        # limits renewed, /ready: the stopped ones and the queue go on
+        open(os.environ["FAKE_CLAUDE_LOG"] + ".limit-lifted", "w").close()
+        self.fake.push(message={"message_id": 900, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/ready"})
+        self.spin(lambda: [self.state(k) for k in "abc"] == ["review"] * 3)
+        self.assertFalse(self.sofia.state["paused"])
+        self.assertTrue(any("остановленные лимитом: 2" in m["text"] for m in self.fake.sent()))
 
     def test_group_without_topics_uses_replies(self):
         self.fake.forum = False

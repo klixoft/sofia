@@ -168,6 +168,15 @@ def tail(file_path, limit=600):
         return ""
 
 
+LIMIT_RE = re.compile(r"hit your .{0,40}limit|usage limit|rate limit|limit reached|out of (extra )?usage",
+                      re.I)
+
+
+def is_limit(text):
+    """Did Claude Code stop because the account ran out of its usage limit?"""
+    return bool(LIMIT_RE.search(text or ""))
+
+
 STATUS_RE = re.compile(r"^\s*SOFIA_STATUS:\s*(\w+)\s*$", re.M | re.I)
 LINK_RE = re.compile(r"^\s*SOFIA_LINK:\s*(\S+)\s*$", re.M | re.I)
 

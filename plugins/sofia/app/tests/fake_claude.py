@@ -13,6 +13,10 @@ elif "--json-schema" in args:
     tickets = json.load(open(os.environ["FAKE_TICKETS"]))
     print(json.dumps({"type": "result", "is_error": False, "result": "ok",
                       "structured_output": {"tickets": tickets}}))
+elif "LIMITED" in prompt and not os.path.exists(os.environ["FAKE_CLAUDE_LOG"] + ".limit-lifted"):
+    print(json.dumps({"type": "result", "is_error": True,
+                      "result": "You've hit your weekly limit · resets Nov 23 at 10pm"}))
+    sys.exit(1)
 elif "BROKEN" in prompt:
     print(json.dumps({"type": "result", "is_error": True,
                       "result": "Failed to authenticate: OAuth session expired"}))

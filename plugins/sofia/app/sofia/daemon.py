@@ -91,7 +91,7 @@ class Sofia:
         if not ticket:
             if text or msg.get("voice"):
                 self.say("Напишите правки в теме нужного тикета. Команды: /status /list /restart "
-                         "/pause /resume /poll")
+                         "/pause /ready /poll")
             return
         feedback = self.message_to_text(msg, text, ticket)
         if not feedback:
@@ -143,10 +143,23 @@ class Sofia:
             return self.say(self.status_text(), ticket)
         if cmd == "/pause":
             self.state["paused"] = True
+            self.state["paused_by"] = "user"
             return self.say("Пауза: новые тикеты не беру. Текущие сессии и правки продолжаются.", ticket)
-        if cmd == "/resume":
+        if cmd in ("/resume", "/ready"):
             self.state["paused"] = False
-            return self.say("Продолжаю брать тикеты.", ticket)
+            self.state["paused_by"] = None
+            back = [t for t in self.state["tickets"].values() if t.pop("limit_hit", None)]
+            for t in back:   # stopped by the usage limit: go on from where each one stopped
+                if t["state"] != "failed" or t["id"] in self.procs:
+                    continue
+                if t.get("built"):
+                    t.setdefault("inbox", []).append(
+                        "The previous run stopped because the Claude usage limit was reached. "
+                        "The limit is lifted now: continue the work from where it stopped.")
+                else:
+                    t["state"] = "queued"
+            return self.say("Продолжаю брать тикеты." + (
+                "\nВозвращаю в работу остановленные лимитом: %d." % len(back) if back else ""), ticket)
         if cmd == "/list":
             text, buttons = self.list_text()
             return self.say(text, ticket, buttons=buttons)
@@ -165,7 +178,7 @@ class Sofia:
                             buttons=[("🔄 " + t["title"][:55], "rs:" + t["id"]) for t in taken[:90]])
         return self.say("Команды: /status — что в работе, /list — что не запущено, /restart — запустить "
                         "взятый тикет с нуля (в его теме или из списка), /pause — не брать новые, "
-                        "/resume — продолжить, /poll — проверить MRM сейчас.", ticket)
+                        "/ready (или /resume) — продолжить после паузы или лимита, /poll — проверить MRM сейчас.", ticket)
 
     def restart(self, t):
         """Throw away the ticket's session and build it again from the brief, as if never taken."""
@@ -272,7 +285,10 @@ class Sofia:
         groups = {}
         for t in self.state["tickets"].values():
             groups.setdefault(t["state"], []).append(t["title"])
-        lines = ["Пауза ⏸" if self.state["paused"] else "Работаю ▶"]
+        why = {"limit": "лимит Claude исчерпан", "user": "по /pause"}.get(
+            self.state.get("paused_by"), "остановилась после сбоя")
+        lines = ["Пауза ⏸ (%s). Сама проекты не запускаю, выбранные вами — запускаю. Снять: /ready"
+                 % why if self.state["paused"] else "Работаю ▶"]
         for key, label in (("running", "В работе"), ("question", "Жду вашего ответа"),
                            ("review", "На проверке у вас"), ("failed", "С ошибкой")):
             for title in groups.get(key, []):
@@ -378,7 +394,7 @@ class Sofia:
         waiting.sort(key=self.order)
         lines = ["Не запущены (%d). Нажмите, чтобы взять:" % len(waiting)]
         if self.state["paused"]:
-            lines.append("⏸ Пауза: сама новые тикеты не беру (/resume), выбранные кнопкой запускаю.")
+            lines.append("⏸ Пауза: сама новые тикеты не беру (/ready), выбранные кнопкой запускаю.")
         for t in waiting:
             lines.append("%s — %s · %s · срок %s" % (self.kind(t)[0], t["title"],
                                                     t.get("priority") or "—", t.get("due_date") or "—"))
@@ -451,14 +467,25 @@ class Sofia:
         self.procs[t["id"]] = proc
         log("started", "resume" if resume else "build", t["title"], "pid", proc.pid)
 
-    def trip(self, why):
-        """Stop taking new tickets when the setup itself is broken."""
+    def trip(self, why, limit=False):
+        """Stop starting projects when the setup itself is broken or the usage limit is reached.
+
+        Lifted only by the user (/ready). A project the user picks by hand after that still starts.
+        """
         for t in self.state["tickets"].values():
-            if t["state"] == "queued":   # nothing starts on a broken setup, hand-picked or not
+            if t["state"] == "queued":   # nothing waiting starts now, hand-picked or not
                 t.pop("restart", None)
-        if not self.state["paused"]:
-            self.state["paused"] = True
-            self.say("Останавливаю очередь: %s\nИсправьте и отправьте /resume." % why)
+        by = "limit" if limit else "sofia"
+        if self.state["paused"] and self.state.get("paused_by") == by:
+            return
+        self.state["paused"] = True
+        self.state["paused_by"] = by
+        if limit:
+            self.say("⛔ Лимит Claude исчерпан: %s\nДругие проекты не запускаю. Обновите лимиты (или "
+                     "войдите в другой аккаунт: claude auth login) и отправьте /ready — продолжу "
+                     "остановленное и очередь." % why)
+        else:
+            self.say("Останавливаю очередь: %s\nИсправьте и отправьте /ready." % why)
 
     def reap(self):
         for key in list(self.procs):
@@ -554,6 +581,12 @@ class Sofia:
         if status == "failed":
             t["state"] = "failed"
             detail = text or runner.tail(t["out"] + ".log") or "код завершения %s" % code
+            if runner.is_limit(detail):
+                t["limit_hit"] = True
+                self.say("Остановилась на лимите Claude ⛔\n%s\n\nПосле /ready продолжу сама с этого "
+                         "места." % detail[:500], t)
+                self.trip(detail[:200], limit=True)
+                return
             self.say("Не получилось ❌\n%s\n\nНапишите сюда, чтобы я попробовала ещё раз, или /restart — "
                      "запустить с нуля." % detail[:1500], t)
             if not t.get("built") and time.time() - t.get("started", 0) < FAST_FAIL_SECONDS:
