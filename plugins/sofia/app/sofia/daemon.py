@@ -12,6 +12,7 @@ PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
 IDLE_STATES = ("review", "question", "failed", "approved")
 RESTARTABLE = IDLE_STATES + ("running", "queued")   # taken into work: /restart builds it from scratch
 HELPER_TIMEOUT = 600     # an MRM poll or hand-in that runs this long is stuck
+LIST_FRESH = 60          # /list answers at once when MRM was checked this recently
 ALERT_REPEAT = 1800      # the same alert is not repeated more often than this
 TELEGRAM_GAP = 300       # a Telegram outage this long is reported when it ends
 FAST_FAIL_SECONDS = 90   # a build that dies this fast means a broken setup, not a bad brief
@@ -45,6 +46,7 @@ class Sofia:
         self.alerts = {}          # alert text -> when it was last sent
         self.helper_since = {}    # "poll" / "handin:<id>" -> when it started
         self.tg_down_since = None
+        self.list_waiting = []    # topics (None = the group) that asked for /list during an MRM check
 
     # ---------- telegram helpers ----------
 
@@ -167,8 +169,13 @@ class Sofia:
             return self.say("Продолжаю брать тикеты." + (
                 "\nВозвращаю в работу остановленные лимитом: %d." % len(back) if back else ""), ticket)
         if cmd == "/list":
-            text, buttons = self.list_text()
-            return self.say(text, ticket, buttons=buttons)
+            if time.time() - self.state.get("last_poll_ok", 0) < LIST_FRESH:
+                return self.send_list(ticket)
+            if ticket not in self.list_waiting:
+                self.list_waiting.append(ticket)   # answered when MRM has been checked
+            if "poll" not in self.procs:
+                self.start_poll()
+            return None
         if cmd == "/poll":
             self.state["last_poll"] = 0
             return self.say("Проверяю MRM.", ticket)
@@ -319,6 +326,9 @@ class Sofia:
             return
         if time.time() - self.state.get("last_poll", 0) < self.cfg["poll_minutes"] * 60:
             return
+        self.start_poll()
+
+    def start_poll(self):
         self.state["last_poll"] = time.time()
         out = config.path("runs", "poll.json")
         try:
@@ -331,6 +341,17 @@ class Sofia:
         if self.state.get("poll_error") != text:   # say it once, not every hour
             self.state["poll_error"] = text
             self.say("Не получилось проверить MRM: " + text)
+        self.answer_lists("⚠️ MRM сейчас не ответил, список может быть устаревшим.")
+
+    def answer_lists(self, note=None):
+        """Send the list to everyone who asked for it while MRM was being checked."""
+        waiting, self.list_waiting = self.list_waiting, []
+        for ticket in waiting:
+            self.send_list(ticket, note)
+
+    def send_list(self, ticket=None, note=None):
+        text, buttons = self.list_text()
+        self.say(text + ("\n" + note if note else ""), ticket, buttons=buttons)
 
     def finish_poll(self, exit_code):
         out = config.path("runs", "poll.json")
@@ -364,6 +385,7 @@ class Sofia:
         for t in self.state["tickets"].values():
             t["listed"] = t["id"] in listed   # still Assigned to you in MRM right now
         self.state["first_poll_done"] = True
+        self.state["last_poll_ok"] = time.time()
         log("poll: %d tickets, %d new" % (len(tickets), len(fresh)))
         if first and fresh:
             self.say("В MRM уже есть %d тикетов %s. Какие взять в работу? Новые дальше беру сама: "
@@ -373,6 +395,7 @@ class Sofia:
         if held:
             self.say("Новые тикеты ждут brief ready:\n" + "\n".join(
                 "%s — %s" % (self.kind(t)[0], t["title"]) for t in held))
+        self.answer_lists()
 
     @staticmethod
     def kind(t):
@@ -395,10 +418,13 @@ class Sofia:
         """Tickets Sofia knows about but has not started, with their type and brief mark."""
         waiting = [t for t in self.state["tickets"].values()
                    if t["state"] in ("backlog", "hold") and t.get("listed", True)]
+        checked = self.state.get("last_poll_ok")
+        stamp = "MRM проверен в " + time.strftime("%H:%M", time.localtime(checked)) if checked else \
+            "MRM ещё не проверен"
         if not waiting:
-            return "Нет тикетов, ожидающих запуска.", None
+            return "Нет тикетов, ожидающих запуска. " + stamp + ".", None
         waiting.sort(key=self.order)
-        lines = ["Не запущены (%d). Нажмите, чтобы взять:" % len(waiting)]
+        lines = ["Не запущены (%d), %s. Нажмите, чтобы взять:" % (len(waiting), stamp)]
         if self.state["paused"]:
             lines.append("⏸ Пауза: сама новые тикеты не беру (/ready), выбранные кнопкой запускаю.")
         for t in waiting:

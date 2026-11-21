@@ -199,6 +199,24 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(self.state("t-high"), "backlog")   # the rest still waits for /resume
         self.assertTrue(self.sofia.state["paused"])
 
+    def test_list_checks_mrm_first(self):
+        self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
+        polls = lambda: len([c for c in self.claude_calls() if "list_tickets" in c["args"][1]])
+        lists = lambda: [m for m in self.fake.sent() if m["text"].startswith("Не запущены")]
+        # MRM changed since Sofia looked: one ticket left Assigned
+        self.sofia.state["last_poll_ok"] = time.time() - 600
+        self.set_tickets([{"ticket_id": "t-high", "title": "High Brand", "priority": "high"}])
+        before = polls()
+        self.fake.push(message={"message_id": 950, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/list"})
+        self.spin(lambda: lists())
+        self.assertEqual(polls(), before + 1)
+        self.assertIn("Не запущены (1), MRM проверен в", lists()[-1]["text"])
+        self.assertNotIn("Low Brand", lists()[-1]["text"])
+        # asked again right away: answers at once, MRM is not asked twice
+        self.fake.push(message={"message_id": 951, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/list"})
+        self.spin(lambda: len(lists()) == 2)
+        self.assertEqual(polls(), before + 1)
+
     def test_errors_are_reported_to_telegram(self):
         self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
         # a step of the loop breaks: Sofia keeps running and says so once, not on every tick
