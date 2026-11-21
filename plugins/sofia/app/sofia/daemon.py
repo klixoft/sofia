@@ -14,7 +14,6 @@ RESTARTABLE = IDLE_STATES + ("running", "queued")   # taken into work: /restart 
 HELPER_TIMEOUT = 600     # an MRM poll or hand-in that runs this long is stuck
 LIST_FRESH = 60          # /list answers at once when MRM was checked this recently
 ALERT_REPEAT = 1800      # the same alert is not repeated more often than this
-TELEGRAM_GAP = 300       # a Telegram outage this long is reported when it ends
 FAST_FAIL_SECONDS = 90   # a build that dies this fast means a broken setup, not a bad brief
 MAX_NUDGES = 2           # a session that stopped without its status lines is continued this many times
 NUDGE = ("Sofia (automatic, not the user): your last turn ended WITHOUT the SOFIA_STATUS line, so the "
@@ -672,7 +671,8 @@ class Sofia:
             time.sleep(min(tg_timeout, 5))
         else:
             down, self.tg_down_since = self.tg_down_since, None
-            if down and time.time() - down >= TELEGRAM_GAP:
+            gap = self.cfg.get("telegram_gap_minutes")
+            if gap and down and time.time() - down >= gap * 60:
                 self.alert("Связь с Telegram пропадала на %d мин. Сообщения, отправленные за это "
                            "время, я получила только сейчас." % ((time.time() - down) / 60))
         for upd in updates:

@@ -217,6 +217,16 @@ class FlowTest(unittest.TestCase):
         self.spin(lambda: len(lists()) == 2)
         self.assertEqual(polls(), before + 1)
 
+    def test_telegram_outage_is_reported_only_when_asked(self):
+        lost = lambda: [m for m in self.fake.sent() if "Связь с Telegram пропадала" in m["text"]]
+        self.sofia.tg_down_since = time.time() - 900        # e.g. the computer slept
+        self.sofia.tick(tg_timeout=0)
+        self.assertEqual(lost(), [])                        # off by default
+        self.sofia.cfg["telegram_gap_minutes"] = 5          # a machine that never sleeps
+        self.sofia.tg_down_since = time.time() - 900
+        self.sofia.tick(tg_timeout=0)
+        self.assertEqual(len(lost()), 1)
+
     def test_errors_are_reported_to_telegram(self):
         self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
         # a step of the loop breaks: Sofia keeps running and says so once, not on every tick

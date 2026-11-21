@@ -21,6 +21,9 @@ DEFAULTS = {
     "chrome": True,
     "run_timeout_minutes": 240,
     "progress_minutes": 10,          # how often a running session reports in its topic
+    "telegram_gap_minutes": None,    # report a Telegram outage this long when it ends; None = never
+                                     # (a computer that sleeps loses Telegram every time; set it on
+                                     # a machine that is on around the clock, e.g. 5)
     "stall_minutes": 20,             # silence after which Sofia warns that a session may be stuck
     "extra_build_args": [],
     "extra_poll_args": [],
