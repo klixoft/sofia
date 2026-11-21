@@ -9,6 +9,7 @@ from .telegram import Telegram, TelegramError
 
 PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
 IDLE_STATES = ("review", "question", "failed", "approved")
+RESTARTABLE = IDLE_STATES + ("running", "queued")   # taken into work: /restart builds it from scratch
 FAST_FAIL_SECONDS = 90   # a build that dies this fast means a broken setup, not a bad brief
 
 
@@ -73,7 +74,8 @@ class Sofia:
             return self.on_command(text.split()[0].split("@")[0].lower(), ticket)
         if not ticket:
             if text or msg.get("voice"):
-                self.say("Напишите правки в теме нужного тикета. Команды: /status /pause /resume /poll")
+                self.say("Напишите правки в теме нужного тикета. Команды: /status /list /restart "
+                         "/pause /resume /poll")
             return
         feedback = self.message_to_text(msg, text, ticket)
         if not feedback:
@@ -135,8 +137,32 @@ class Sofia:
         if cmd == "/poll":
             self.state["last_poll"] = 0
             return self.say("Проверяю MRM.", ticket)
-        return self.say("Команды: /status — что в работе, /list — что не запущено, /pause — не брать "
-                        "новые, /resume — продолжить, /poll — проверить MRM сейчас.", ticket)
+        if cmd == "/restart":
+            if ticket:
+                return self.restart(ticket)
+            taken = sorted([t for t in self.state["tickets"].values() if t["state"] in RESTARTABLE],
+                           key=self.order)
+            if not taken:
+                return self.say("Нет взятых в работу тикетов.")
+            return self.say("Какой тикет запустить с нуля? Прежняя сессия и её переписка "
+                            "отбрасываются, бриф читается заново.",
+                            buttons=[("🔄 " + t["title"][:55], "rs:" + t["id"]) for t in taken[:90]])
+        return self.say("Команды: /status — что в работе, /list — что не запущено, /restart — запустить "
+                        "взятый тикет с нуля (в его теме или из списка), /pause — не брать новые, "
+                        "/resume — продолжить, /poll — проверить MRM сейчас.", ticket)
+
+    def restart(self, t):
+        """Throw away the ticket's session and build it again from the brief, as if never taken."""
+        if t["id"] in self.procs:
+            self.kill(t)
+            del self.procs[t["id"]]
+        for key in ("built", "session_id", "link", "pid", "out", "approved_at", "last_activity"):
+            t.pop(key, None)
+        t["inbox"] = []
+        t["state"] = "queued"
+        t["restart"] = True   # the user asked for this one by name: it starts even on pause
+        log("restart", t["title"])
+        self.say("Запускаю с нуля: %s" % t["title"], t)
 
     def on_button(self, cq):
         if not self.allowed(cq.get("from", {}).get("id")):
@@ -157,6 +183,13 @@ class Sofia:
                 note = "В очереди: " + t["title"][:150]
             else:
                 note = "Уже взят"
+        elif data.startswith("rs:"):
+            t = self.state["tickets"].get(data[3:])
+            if t and t["state"] in RESTARTABLE:
+                self.restart(t)
+                note = "С нуля: " + t["title"][:150]
+            else:
+                note = "Этот тикет не в работе"
         elif data.startswith("ap:"):
             t = self.state["tickets"].get(data[3:])
             if t:
@@ -305,11 +338,12 @@ class Sofia:
                 return
             self.start_run(t, "\n\n".join(t["inbox"]))
             free -= 1
-        if self.state["paused"]:
-            return
-        for t in sorted([t for t in tickets if t["state"] == "queued"], key=self.order):
+        queued = sorted([t for t in tickets if t["state"] == "queued"], key=self.order)
+        for t in [t for t in queued if t.get("restart")] + [t for t in queued if not t.get("restart")]:
             if free <= 0:
                 return
+            if self.state["paused"] and not t.get("restart"):
+                continue
             self.start_run(t, None)
             free -= 1
 
@@ -331,6 +365,7 @@ class Sofia:
                 self.say("Взяла в работу: %s\nПриоритет: %s · срок: %s" % (
                     t["title"], t.get("priority") or "—", t.get("due_date") or "—"), t)
         t["inbox"] = []
+        t.pop("restart", None)
         t["runs"] = t.get("runs", 0) + 1
         t["out"] = config.path("runs", t["id"], "run-%d.json" % t["runs"])
         t["started"] = time.time()
@@ -427,7 +462,8 @@ class Sofia:
         if status == "failed":
             t["state"] = "failed"
             detail = text or runner.tail(t["out"] + ".log") or "код завершения %s" % code
-            self.say("Не получилось ❌\n%s\n\nНапишите сюда, чтобы я попробовала ещё раз." % detail[:1500], t)
+            self.say("Не получилось ❌\n%s\n\nНапишите сюда, чтобы я попробовала ещё раз, или /restart — "
+                     "запустить с нуля." % detail[:1500], t)
             if not t.get("built") and time.time() - t.get("started", 0) < FAST_FAIL_SECONDS:
                 self.trip("сессия упала сразу после запуска (%s)" % detail[:200])
             return

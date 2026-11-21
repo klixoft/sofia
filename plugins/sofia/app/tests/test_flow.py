@@ -137,6 +137,30 @@ class FlowTest(unittest.TestCase):
         from sofia import config
         self.assertEqual(config.load_state()["tickets"]["t-high"]["state"], "approved")
 
+    def test_restart_builds_a_taken_ticket_from_scratch(self):
+        self.set_tickets([{"ticket_id": "r", "title": "Again Brand"}])
+        self.spin(lambda: "r" in self.sofia.state["tickets"])
+        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:r", "message": {"message_id": 1}})
+        self.spin(lambda: self.state("r") == "review")
+        t = self.sofia.state["tickets"]["r"]
+        first_session, topic = t["session_id"], t["thread_id"]
+        # /restart outside a topic offers the taken tickets
+        self.fake.push(message={"message_id": 700, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/restart"})
+        self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.fake.sent()[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "rs:r")
+        # on pause it still starts, in the same topic, as a new session and not a --resume
+        self.sofia.state["paused"] = True
+        self.fake.push(message={"message_id": 701, "chat": {"id": CHAT}, "from": {"id": USER},
+                                "message_thread_id": topic, "text": "/restart"})
+        self.spin(lambda: t.get("runs") == 2 and self.state("r") == "review")
+        builds = [c["args"] for c in self.claude_calls() if "--json-schema" not in c["args"]]
+        self.assertEqual(len(builds), 2)
+        self.assertNotIn("--resume", builds[1])
+        self.assertIn("/banner-kit:banner-brief MRM ticket", builds[1][1])
+        self.assertNotEqual(t["session_id"], first_session)
+        self.assertEqual(t["thread_id"], topic)
+        self.assertTrue(any("Запускаю с нуля" in m["text"] for m in self.fake.sent()))
+
     def test_broken_setup_pauses_queue(self):
         self.set_tickets([{"ticket_id": "a", "title": "BROKEN one"}, {"ticket_id": "b", "title": "BROKEN two"}])
         self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
