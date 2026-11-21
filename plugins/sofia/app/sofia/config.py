@@ -13,6 +13,7 @@ DEFAULTS = {
     "mrm_server": "claude_ai_MRM",   # the MRM connector's name inside Claude Code
     "mrm_space": "Design Mockups",
     "mrm_status": "Assigned",
+    "mrm_review_status": "Waiting Review",   # where an approved ticket goes, with its demo link
     "claude_bin": "claude",
     "build_model": None,             # None = Claude Code's own default
     "poll_model": "haiku",

@@ -156,7 +156,8 @@ class Sofia:
         if t["id"] in self.procs:
             self.kill(t)
             del self.procs[t["id"]]
-        for key in ("built", "session_id", "link", "pid", "out", "approved_at", "last_activity"):
+        for key in ("built", "session_id", "link", "pid", "out", "approved_at", "last_activity",
+                    "handed_in"):
             t.pop(key, None)
         t["inbox"] = []
         t["state"] = "queued"
@@ -196,13 +197,50 @@ class Sofia:
                 t["state"] = "approved"
                 t["approved_at"] = time.time()
                 self.tg.clear_buttons(self.chat, msg.get("message_id"))
-                self.say("Одобрено ✅\nСсылка: %s\nСмените статус тикета в MRM на Waiting Review и "
-                         "добавьте ссылку — пока я этого не умею." % (t.get("link") or "—"), t)
                 note = "Одобрено"
+                self.hand_in(t)
         try:
             self.tg.answer_callback(cq["id"], note)
         except TelegramError as e:
             log("answer_callback failed:", e)
+
+    # ---------- hand-in to MRM ----------
+
+    def hand_in(self, t):
+        """Approved: put the Flow link into the ticket's Deliverables, then move it to review."""
+        status = self.cfg["mrm_review_status"]
+        if not t.get("link"):
+            return self.say("Одобрено ✅\nСсылки на Flow у этого тикета нет, поэтому в MRM я ничего не "
+                            "меняла: добавьте ссылку и статус %s вручную." % status, t)
+        key = "handin:" + t["id"]
+        if key in self.procs:
+            return
+        try:
+            self.procs[key] = runner.start(runner.handin_cmd(self.cfg, t), config.home(),
+                                           config.path("runs", t["id"], "handin.json"))
+        except OSError as e:
+            return self.handin_problem(t, "не могу запустить Claude Code: %s" % e)
+        self.say("Одобрено ✅\nСсылка: %s\nДобавляю её в Deliverables тикета и перевожу его в %s."
+                 % (t["link"], status), t)
+
+    def finish_handin(self, t, exit_code):
+        out = config.path("runs", t["id"], "handin.json")
+        result = runner.read_result(out)
+        answer = (result or {}).get("structured_output") or {}
+        if answer.get("link_added") and answer.get("status_set"):
+            t["handed_in"] = time.time()
+            log("handed in", t["title"])
+            return self.say("В MRM готово: ссылка в Deliverables, статус %s."
+                            % self.cfg["mrm_review_status"], t)
+        done = "ссылка добавлена, статус не сменился" if answer.get("link_added") else "ссылка не добавлена"
+        why = (answer.get("detail") or (result or {}).get("result") or runner.tail(out + ".log")
+               or "код %s" % exit_code)
+        self.handin_problem(t, "%s. %s" % (done, str(why)[:500]))
+
+    def handin_problem(self, t, text):
+        log("hand-in problem:", t["title"], "-", text)
+        self.say("Не получилось отметить в MRM ⚠️\n%s\n\nСсылка: %s" % (text, t.get("link") or "—"), t,
+                 buttons=[("🔁 Повторить в MRM", "ap:" + t["id"])])
 
     def status_text(self):
         groups = {}
@@ -326,7 +364,7 @@ class Sofia:
                 t.get("first_seen", 0))
 
     def running_builds(self):
-        return [k for k in self.procs if k != "poll"]
+        return [k for k in self.procs if k != "poll" and not k.startswith("handin:")]
 
     def schedule(self):
         free = self.cfg["max_parallel"] - len(self.running_builds())
@@ -413,6 +451,10 @@ class Sofia:
             del self.procs[key]
             if key == "poll":
                 self.finish_poll(code)
+            elif key.startswith("handin:"):
+                handed = self.state["tickets"].get(key[len("handin:"):])
+                if handed:
+                    self.finish_handin(handed, code)
             elif ticket:
                 self.finish_run(ticket, code)
 

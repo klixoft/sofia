@@ -127,7 +127,25 @@ class FlowTest(unittest.TestCase):
         # approval
         self.fake.push(callback_query={"id": "c2", "from": {"id": USER}, "data": "ap:t-high", "message": {"message_id": 2}})
         self.spin(lambda: self.state("t-high") == "approved")
-        self.assertIn("Waiting Review", self.fake.sent()[-1]["text"])
+        # ... puts the Flow link into MRM and moves the ticket to Waiting Review
+        self.spin(lambda: high.get("handed_in"))
+        handin = [c["args"] for c in self.claude_calls() if "add_demo_link" in c["args"][1]]
+        self.assertEqual(len(handin), 1)
+        self.assertIn("url='https://flow.example/c/1'", handin[0][1])
+        self.assertIn("status='Waiting Review'", handin[0][1])
+        self.assertIn("mcp__claude_ai_MRM__set_status", handin[0])
+        self.assertIn("В MRM готово", self.fake.sent()[-1]["text"])
+        # MRM refuses the move: Sofia says why and offers to try again
+        os.environ["FAKE_HANDIN"] = "REFUSED"
+        self.addCleanup(os.environ.pop, "FAKE_HANDIN", None)
+        low = tickets["t-low"]
+        self.fake.push(callback_query={"id": "c3", "from": {"id": USER}, "data": "ap:t-low", "message": {"message_id": 3}})
+        self.spin(lambda: any("Не получилось отметить в MRM" in m["text"] for m in self.fake.sent()))
+        refused = [m for m in self.fake.sent() if "Не получилось отметить в MRM" in m["text"]][-1]
+        self.assertIn("checklist: add GIFs first", refused["text"])
+        self.assertEqual(refused["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "ap:t-low")
+        self.assertFalse(low.get("handed_in"))
+        os.environ.pop("FAKE_HANDIN")
         # a ticket that appears later starts by itself
         self.set_tickets([{"ticket_id": "t-new", "title": "New ASKS Brand", "priority": "medium", "reason": "proactive"}])
         self.fake.push(message={"message_id": 502, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/poll"})

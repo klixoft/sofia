@@ -52,12 +52,49 @@ def build_prompt(ticket, cfg):
         "Read `source_brief` whole, from its first line to its last, and open every link of "
         "`source_links` and every link written in the text itself. An RFP keeps the link to the "
         "Google document with the full brief at the very beginning or at the very end of "
-        "`source_brief`: that document is the main brief, open it and build from it. If "
+        "`source_brief`: that document is the main brief, open it and build from it (get_brief "
+        "already gives the text of linked Google documents in `source_docs`; a document it "
+        "could not read has `readable` false: open the link yourself, and if that fails too, "
+        "say so in your final message). If "
         "`source_brief_truncated` is true, say so in your final message. If there is no link at "
         "all, the `source_brief` text is all the information there is.\n"
         "Build the campaign and put it into Flow."
         % {"title": ticket["title"], "id": ticket["id"], "server": cfg["mrm_server"],
            "priority": ticket.get("priority") or "-", "due": ticket.get("due_date") or "-"})
+
+
+HANDIN_SCHEMA = {
+    "type": "object",
+    "properties": {"link_added": {"type": "boolean"}, "status_set": {"type": "boolean"},
+                   "detail": {"type": "string"}},
+    "required": ["link_added", "status_set"],
+}
+
+
+def handin_prompt(ticket, cfg):
+    return (
+        "Hand in the approved MRM ticket %(id)s. Load the two tools with ToolSearch if they are "
+        "deferred and call them in this order, each once:\n"
+        "1. mcp__%(server)s__add_demo_link with ticket_id='%(id)s', url='%(link)s'.\n"
+        "2. Only when step 1 succeeded (a link that is already there counts as success): "
+        "mcp__%(server)s__set_status with ticket_id='%(id)s', status='%(status)s', "
+        "space='%(space)s'.\n"
+        "Call no other tools. Report link_added and status_set as the tools answered, and in "
+        "`detail` the tool's own words for anything refused or missing (e.g. a checklist)."
+        % {"id": ticket["id"], "link": ticket["link"], "server": cfg["mrm_server"],
+           "status": cfg["mrm_review_status"], "space": cfg["mrm_space"]})
+
+
+def handin_cmd(cfg, ticket):
+    cmd = [cfg["claude_bin"], "-p", handin_prompt(ticket, cfg), "--output-format", "json",
+           "--json-schema", json.dumps(HANDIN_SCHEMA),
+           "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
+           "--no-session-persistence",
+           "--allowedTools", "mcp__%s__add_demo_link" % cfg["mrm_server"],
+           "mcp__%s__set_status" % cfg["mrm_server"]]
+    if cfg.get("poll_model"):
+        cmd += ["--model", cfg["poll_model"]]
+    return cmd + list(cfg.get("extra_poll_args") or [])
 
 
 def poll_cmd(cfg):

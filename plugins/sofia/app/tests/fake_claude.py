@@ -5,7 +5,11 @@ args = sys.argv[1:]
 with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
     f.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
 prompt = args[args.index("-p") + 1]
-if "--json-schema" in args:
+if "add_demo_link" in prompt:
+    ok = "REFUSED" not in os.environ.get("FAKE_HANDIN", "")
+    print(json.dumps({"type": "result", "is_error": False, "result": "ok", "structured_output": {
+        "link_added": True, "status_set": ok, "detail": "" if ok else "checklist: add GIFs first"}}))
+elif "--json-schema" in args:
     tickets = json.load(open(os.environ["FAKE_TICKETS"]))
     print(json.dumps({"type": "result", "is_error": False, "result": "ok",
                       "structured_output": {"tickets": tickets}}))
