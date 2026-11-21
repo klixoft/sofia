@@ -128,7 +128,28 @@ def cmd_run(_args):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         sys.exit("София уже запущена.")
-    Sofia(cfg).run()
+    try:
+        Sofia(cfg).run()
+    except Exception as e:
+        report_crash(cfg, e)
+        raise
+
+
+def report_crash(cfg, error):
+    """Sofia herself is going down: say so in the group (not more often than every 30 minutes)."""
+    mark = config.path("last_crash")
+    try:
+        if time.time() - os.path.getmtime(mark) < 1800:
+            return
+    except OSError:
+        pass
+    try:
+        open(mark, "w").close()
+        Telegram(cfg["telegram_token"], cfg["api_base"]).send(
+            cfg["chat_id"], "⚠️ София остановилась из-за ошибки: %r\nСистема запустит её снова сама. "
+            "Если сообщение повторится — подробности в журнале ~/.sofia/logs/sofia.log" % error)
+    except (TelegramError, OSError):
+        pass
 
 
 def cmd_status(_args):

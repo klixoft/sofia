@@ -2,6 +2,7 @@
 import os
 import signal
 import time
+import traceback
 import uuid
 
 from . import config, runner, transcribe
@@ -10,6 +11,9 @@ from .telegram import Telegram, TelegramError
 PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
 IDLE_STATES = ("review", "question", "failed", "approved")
 RESTARTABLE = IDLE_STATES + ("running", "queued")   # taken into work: /restart builds it from scratch
+HELPER_TIMEOUT = 600     # an MRM poll or hand-in that runs this long is stuck
+ALERT_REPEAT = 1800      # the same alert is not repeated more often than this
+TELEGRAM_GAP = 300       # a Telegram outage this long is reported when it ends
 FAST_FAIL_SECONDS = 90   # a build that dies this fast means a broken setup, not a bad brief
 
 
@@ -32,6 +36,9 @@ class Sofia:
         self.tg = tg or Telegram(self.cfg["telegram_token"], self.cfg["api_base"])
         self.procs = {}   # ticket_id or "poll" -> Popen (None for a run adopted after a restart)
         self.chat = self.cfg["chat_id"]
+        self.alerts = {}          # alert text -> when it was last sent
+        self.helper_since = {}    # "poll" / "handin:<id>" -> when it started
+        self.tg_down_since = None
 
     # ---------- telegram helpers ----------
 
@@ -53,6 +60,15 @@ class Sofia:
             if ids and not ticket.get("root_message"):
                 ticket["root_message"] = ids[0]
         return ids
+
+    def alert(self, text):
+        """Tell the group that something went wrong. Every error ends here or in a ticket's topic."""
+        log("alert:", text)
+        now = time.time()
+        if now - self.alerts.get(text, 0) < ALERT_REPEAT:
+            return
+        self.alerts[text] = now
+        self.say("⚠️ " + text)
 
     def allowed(self, user_id):
         return user_id in (self.cfg.get("allowed_user_ids") or [])
@@ -437,6 +453,23 @@ class Sofia:
                 done = code is not None
             else:
                 code, done = None, not pid_alive(ticket and ticket.get("pid"))
+            if not done and not ticket:
+                since = self.helper_since.setdefault(key, time.time())
+                if proc is not None and time.time() - since > HELPER_TIMEOUT:
+                    try:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                    except OSError:
+                        pass
+                    del self.procs[key]
+                    self.helper_since.pop(key, None)
+                    stuck = "не ответил за %d минут, я его остановила" % (HELPER_TIMEOUT // 60)
+                    if key == "poll":
+                        self.poll_problem("запрос " + stuck)
+                    else:
+                        handed = self.state["tickets"].get(key[len("handin:"):])
+                        if handed:
+                            self.handin_problem(handed, "Запрос в MRM " + stuck + ".")
+                continue
             if not done:
                 if ticket:
                     self.heartbeat(ticket)
@@ -449,6 +482,7 @@ class Sofia:
                              "Напишите сюда, чтобы продолжить." % self.cfg["run_timeout_minutes"], ticket)
                 continue
             del self.procs[key]
+            self.helper_since.pop(key, None)
             if key == "poll":
                 self.finish_poll(code)
             elif key.startswith("handin:"):
@@ -537,17 +571,30 @@ class Sofia:
         except TelegramError as e:
             log("telegram:", e)
             updates = []
+            if self.tg_down_since is None:
+                self.tg_down_since = time.time()
             time.sleep(min(tg_timeout, 5))
+        else:
+            down, self.tg_down_since = self.tg_down_since, None
+            if down and time.time() - down >= TELEGRAM_GAP:
+                self.alert("Связь с Telegram пропадала на %d мин. Сообщения, отправленные за это "
+                           "время, я получила только сейчас." % ((time.time() - down) / 60))
         for upd in updates:
             self.state["offset"] = upd["update_id"] + 1
             try:
                 self.handle_update(upd)
             except Exception as e:   # one bad message must not stop Sofia
-                log("update failed:", repr(e))
-        self.reap()
-        self.maybe_poll()
-        self.schedule()
-        config.save_state(self.state)
+                log("update failed:", traceback.format_exc())
+                self.alert("Не смогла обработать сообщение или кнопку: %r" % e)
+        for name, step in (("проверка сессий", self.reap), ("проверка MRM", self.maybe_poll),
+                           ("запуск очереди", self.schedule),
+                           ("сохранение состояния", lambda: config.save_state(self.state))):
+            try:
+                step()
+            except Exception as e:   # one broken step must not stop the others, nor go unseen
+                log("step failed:", name, traceback.format_exc())
+                self.alert("Внутренняя ошибка (%s): %r\nПодробности в журнале ~/.sofia/logs/sofia.log"
+                           % (name, e))
 
     def run(self):
         log("Sofia started; workspace", self.cfg["workspace"])

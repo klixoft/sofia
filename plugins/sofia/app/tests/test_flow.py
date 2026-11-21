@@ -179,6 +179,31 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(t["thread_id"], topic)
         self.assertTrue(any("Запускаю с нуля" in m["text"] for m in self.fake.sent()))
 
+    def test_errors_are_reported_to_telegram(self):
+        self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
+        # a step of the loop breaks: Sofia keeps running and says so once, not on every tick
+        def boom():
+            raise RuntimeError("disk full")
+        self.sofia.schedule = boom
+        for _ in range(3):
+            self.sofia.tick(tg_timeout=0)
+        alerts = [m["text"] for m in self.fake.sent() if "Внутренняя ошибка" in m["text"]]
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("disk full", alerts[0])
+        # a message that cannot be handled is reported too
+        self.sofia.on_command = lambda *a: 1 / 0
+        self.fake.push(message={"message_id": 800, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/status"})
+        self.sofia.tick(tg_timeout=0)
+        self.assertTrue(any("Не смогла обработать" in m["text"] for m in self.fake.sent()))
+        # an MRM request that never answers is stopped and reported
+        import subprocess
+        from sofia import daemon
+        self.sofia.procs["poll"] = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        self.sofia.helper_since["poll"] = time.time() - daemon.HELPER_TIMEOUT - 1
+        self.sofia.tick(tg_timeout=0)
+        self.assertNotIn("poll", self.sofia.procs)
+        self.assertTrue(any("Не получилось проверить MRM" in m["text"] for m in self.fake.sent()))
+
     def test_broken_setup_pauses_queue(self):
         self.set_tickets([{"ticket_id": "a", "title": "BROKEN one"}, {"ticket_id": "b", "title": "BROKEN two"}])
         self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
