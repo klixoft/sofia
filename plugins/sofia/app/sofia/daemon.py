@@ -181,6 +181,14 @@ class Sofia:
         log("restart", t["title"])
         self.say("Запускаю с нуля: %s" % t["title"], t)
 
+    def announce_waiting(self):
+        """A ticket taken by hand that has to wait for a free slot says so, once."""
+        for t in self.state["tickets"].values():
+            if t["state"] == "queued" and t.get("restart") and not t.get("wait_told"):
+                t["wait_told"] = True
+                self.say("В очереди: %s. Запущу, как только освободится место (сейчас идёт %d из %d)."
+                         % (t["title"], len(self.running_builds()), self.cfg["max_parallel"]), t)
+
     def on_button(self, cq):
         if not self.allowed(cq.get("from", {}).get("id")):
             return
@@ -191,12 +199,14 @@ class Sofia:
             taken = [t for t in self.state["tickets"].values() if t["state"] == "backlog"]
             for t in taken:
                 t["state"] = "queued"
+                t["restart"] = True   # chosen by hand: starts even on pause
             note = "Взяла в очередь: %d" % len(taken)
             self.tg.clear_buttons(self.chat, msg.get("message_id"))
         elif data.startswith("take:"):
             t = self.state["tickets"].get(data[5:])
             if t and t["state"] in ("backlog", "hold"):
                 t["state"] = "queued"
+                t["restart"] = True   # chosen by hand: starts even on pause
                 note = "В очереди: " + t["title"][:150]
             else:
                 note = "Уже взят"
@@ -367,6 +377,8 @@ class Sofia:
             return "Нет тикетов, ожидающих запуска.", None
         waiting.sort(key=self.order)
         lines = ["Не запущены (%d). Нажмите, чтобы взять:" % len(waiting)]
+        if self.state["paused"]:
+            lines.append("⏸ Пауза: сама новые тикеты не беру (/resume), выбранные кнопкой запускаю.")
         for t in waiting:
             lines.append("%s — %s · %s · срок %s" % (self.kind(t)[0], t["title"],
                                                     t.get("priority") or "—", t.get("due_date") or "—"))
@@ -395,7 +407,7 @@ class Sofia:
         queued = sorted([t for t in tickets if t["state"] == "queued"], key=self.order)
         for t in [t for t in queued if t.get("restart")] + [t for t in queued if not t.get("restart")]:
             if free <= 0:
-                return
+                return self.announce_waiting()
             if self.state["paused"] and not t.get("restart"):
                 continue
             self.start_run(t, None)
@@ -420,6 +432,7 @@ class Sofia:
                     t["title"], t.get("priority") or "—", t.get("due_date") or "—"), t)
         t["inbox"] = []
         t.pop("restart", None)
+        t.pop("wait_told", None)
         t["runs"] = t.get("runs", 0) + 1
         t["out"] = config.path("runs", t["id"], "run-%d.json" % t["runs"])
         t["started"] = time.time()
@@ -440,6 +453,9 @@ class Sofia:
 
     def trip(self, why):
         """Stop taking new tickets when the setup itself is broken."""
+        for t in self.state["tickets"].values():
+            if t["state"] == "queued":   # nothing starts on a broken setup, hand-picked or not
+                t.pop("restart", None)
         if not self.state["paused"]:
             self.state["paused"] = True
             self.say("Останавливаю очередь: %s\nИсправьте и отправьте /resume." % why)

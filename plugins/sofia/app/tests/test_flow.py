@@ -179,6 +179,14 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(t["thread_id"], topic)
         self.assertTrue(any("Запускаю с нуля" in m["text"] for m in self.fake.sent()))
 
+    def test_ticket_taken_by_button_starts_on_pause(self):
+        self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
+        self.sofia.state["paused"] = True
+        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:t-low", "message": {"message_id": 1}})
+        self.spin(lambda: self.state("t-low") == "review")
+        self.assertEqual(self.state("t-high"), "backlog")   # the rest still waits for /resume
+        self.assertTrue(self.sofia.state["paused"])
+
     def test_errors_are_reported_to_telegram(self):
         self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
         # a step of the loop breaks: Sofia keeps running and says so once, not on every tick
