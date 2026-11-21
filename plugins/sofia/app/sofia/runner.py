@@ -13,9 +13,12 @@ The user reads ONLY your final message of each turn, in Telegram, on a phone, an
   end the turn with the question in your final message.
 - A thin brief is not a reason to ask: research the brand's site and fill the gaps yourself.
 - Final message: Russian, plain text, short, no markdown tables. List stand-ins and open gaps.
+- The link you give is the campaign's PREVIEW (demo) page that only shows the banners:
+  get_campaign -> demoLink, https://flow.sofiapulse.com/demo/<company>/campaign/<id>. Never the
+  editor address (/campaigns-v2/<id>, it opens the campaign for editing), never an /api/ address.
 - The very last lines of every final message must be exactly:
 SOFIA_STATUS: done | question | failed
-SOFIA_LINK: <the Flow campaign link, when one exists>"""
+SOFIA_LINK: <the campaign's PREVIEW link, when one exists>"""
 
 POLL_SCHEMA = {
     "type": "object",
