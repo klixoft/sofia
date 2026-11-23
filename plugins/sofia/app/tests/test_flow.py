@@ -580,7 +580,7 @@ class ModeTest(FlowTest):
         rw = [m for m in self.fake.sent() if "Rework Needed 🔁" in m["text"]][-1]
         self.assertEqual(rw["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "rw:t-pro")
         text, buttons = self.sofia.list_text()                  # /list shows it too, with the button
-        self.assertIn("🔁 Rework Needed (1):", text)
+        self.assertIn("🔁 Вернулись с правками (Rework Needed / Sent but needs revision) — 1:", text)
         self.assertIn("ждёт запуска — нажмите — Pro Brand", text)
         self.assertIn(("🔁 Pro Brand", "rw:t-pro"), buttons)
         self.fake.push(callback_query={"id": "m3", "from": {"id": USER}, "data": "rw:t-pro", "message": {"message_id": 7}})
@@ -593,6 +593,58 @@ class ModeTest(FlowTest):
         self.fake.push(message={"message_id": 801, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/auto"})
         self.spin(lambda: self.state("t-pro2") == "review")
         self.assertTrue(any("Беру в работу: Pro Two" in m["text"] for m in self.fake.sent()))
+
+    test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
+
+
+class BoardsTest(FlowTest):
+    def test_design_production_is_a_separate_project_by_the_same_rules(self):
+        tickets = self.sofia.state["tickets"]
+        self.spin(lambda: len(tickets) == 2)
+        poll = [c["args"] for c in self.claude_calls() if "--json-schema" in c["args"]][-1][1]
+        for want in ("space='Design Mockups', designer='me', status='Assigned'",
+                     "space='Design Mockups', designer='me', status='Rework Needed'",
+                     "space='Design Production', designer='me', status='Assigned'",
+                     "space='Design Production', designer='me', status='Sent but needs revision'"):
+            self.assertIn(want, poll)
+        # the same MRM ticket on the Production board: a new project, built from scratch
+        rows = [{"ticket_id": "t-high", "title": "High Brand", "space": "Design Production",
+                 "mrm_status": "Assigned", "reason": "proactive"}]
+        self.set_tickets(rows)
+        self.sofia.state["last_poll"] = 0
+        key = "t-high@Design Production"
+        self.spin(lambda: key in tickets and self.state(key) == "review")
+        prod = tickets[key]
+        self.assertEqual(prod["title"], "High Brand · Production")
+        self.assertEqual(self.state("t-high"), "backlog")              # the mockup record is untouched
+        build = [c["args"] for c in self.claude_calls() if "--json-schema" not in c["args"]][-1]
+        self.assertIn("(ticket_id t-high,", build[1])
+        self.assertIn("A demo link is there and the client does NOT ask for a new link", build[1])
+        self.assertIn("NEW project and a NEW Flow campaign", build[1])
+        self.assertIn("-production", build[1])
+        self.assertNotEqual(prod["thread_id"], tickets["t-high"].get("thread_id"))
+        # approval: link + status Ready on the Production board
+        self.fake.push(callback_query={"id": "b1", "from": {"id": USER}, "data": "ap:" + key, "message": {"message_id": 2}})
+        self.spin(lambda: prod.get("handed_in"))
+        handin = [c["args"] for c in self.claude_calls() if "add_demo_link" in c["args"][1]][-1][1]
+        self.assertIn("ticket_id='t-high'", handin)
+        self.assertIn("status='Ready'", handin)
+        self.assertIn("space='Design Production'", handin)
+        self.assertIn("статус Ready", self.fake.sent()[-1]["text"])
+        # sent back with revisions on Production
+        from sofia import runner
+        tp = runner.transcript_path
+        runner.transcript_path = lambda sid: "/fake/%s" % sid
+        self.addCleanup(setattr, runner, "transcript_path", tp)
+        n = len([c for c in self.claude_calls() if "--json-schema" not in c["args"]])
+        rows[0]["mrm_status"] = "Sent but needs revision"
+        self.set_tickets(rows)
+        self.sofia.state["last_poll"] = 0
+        self.spin(lambda: len([c for c in self.claude_calls() if "--json-schema" not in c["args"] and "add_demo_link" not in c["args"][1]]) > n - 1 + 1
+                  and self.state(key) == "review" and not prod.get("handed_in"))
+        run = [c["args"] for c in self.claude_calls() if "--resume" in c["args"]][-1]
+        self.assertIn("back in Sent but needs revision", run[1])
+        self.assertIn("(ticket_id t-high)", run[1])
 
     test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
 

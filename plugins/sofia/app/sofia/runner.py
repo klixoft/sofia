@@ -5,6 +5,8 @@ import os
 import re
 import subprocess
 
+from .config import board_of, boards, mrm_id
+
 # Added to every build session. It changes nothing in banner-kit: it only tells the
 # session how to talk to a person who is not at the computer.
 PROTOCOL = """You are run by Sofia, an unattended dispatcher. Nobody is at this computer.
@@ -35,22 +37,25 @@ POLL_SCHEMA = {
             "ticket_id": {"type": "string"}, "title": {"type": "string"},
             "priority": {"type": "string"}, "due_date": {"type": ["string", "null"]},
             "reason": {"type": ["string", "null"]}, "am_brief_ready": {"type": "boolean"},
-            "mrm_status": {"type": "string"}},
+            "mrm_status": {"type": "string"}, "space": {"type": "string"}},
         "required": ["ticket_id", "title"]}}},
     "required": ["tickets"],
 }
 
 
 def poll_prompt(cfg):
+    calls = []
+    for b in boards(cfg):
+        for status in (b["new"], b["rework"]):
+            calls.append("space='%s', designer='me', status='%s', limit=100" % (b["space"], status))
     return (
         "Call the tool mcp__%(server)s__list_tickets (load it with ToolSearch if it is deferred) "
-        "twice: with space='%(space)s', designer='me', status='%(new)s', limit=100, and with "
-        "space='%(space)s', designer='me', status='%(rework)s', limit=100. Return every ticket of "
-        "both answers (ticket_id, title, priority, due_date, reason, am_brief_ready) exactly as the "
-        "tool gives them, nothing invented, and in `mrm_status` the status of the call that listed "
-        "it ('%(new)s' or '%(rework)s'). Call no other tools and change nothing."
-        % {"server": cfg["mrm_server"], "space": cfg["mrm_space"], "new": cfg["mrm_status"],
-           "rework": cfg["mrm_rework_status"]})
+        "%(n)d times, once with each of these:\n%(calls)s\n"
+        "Return every ticket of every answer (ticket_id, title, priority, due_date, reason, "
+        "am_brief_ready) exactly as the tool gives them, nothing invented, with `space` and "
+        "`mrm_status` = the space and status of the call that listed it. A ticket listed by two "
+        "calls is returned twice, once per call. Call no other tools and change nothing."
+        % {"server": cfg["mrm_server"], "n": len(calls), "calls": "\n".join("- " + c for c in calls)})
 
 
 # Put before the user's words when a delivered ticket gets revisions in Telegram.
@@ -70,35 +75,43 @@ def project_slug(ticket, cfg):
         names = [n for n in os.listdir(fc) if n.endswith("-brief")]
     except OSError:
         return None
-    for n in names:
-        try:
-            with open(os.path.join(fc, n, "ticket.txt")) as fh:
-                if fh.read().strip() == ticket.get("id"):
-                    return n[:-6]
-        except OSError:
-            pass
+    # rounds are forks (banner-kit `brief.sh fork`): several folders may hold the ticket / its campaign — the LATEST one
+    # (its flow-campaign.json / ticket.txt written last) is the one the next round copies
+    def latest(hits):
+        return max(hits, key=lambda h: h[0])[1] if hits else None
+
     m = re.search(r"/campaign/([0-9a-f-]{36})", ticket.get("link") or "")
-    if not m:
-        return None
-    hits = []
+    by_camp, by_ticket = [], []
     for n in names:
+        p = os.path.join(fc, n, "flow-campaign.json")
         try:
-            with open(os.path.join(fc, n, "flow-campaign.json")) as fh:
-                if m.group(1) in (json.load(fh).get("campaigns") or []):
-                    hits.append(n[:-6])
+            with open(p) as fh:
+                if m and m.group(1) in (json.load(fh).get("campaigns") or []):
+                    by_camp.append((os.path.getmtime(p), n[:-6]))
         except (OSError, ValueError, AttributeError):
             pass
-    return hits[0] if len(hits) == 1 else None
+        p = os.path.join(fc, n, "ticket.txt")
+        try:
+            with open(p) as fh:
+                if fh.read().strip() == ticket.get("id"):
+                    by_ticket.append((os.path.getmtime(p), n[:-6]))
+        except OSError:
+            pass
+    return latest(by_camp) or latest(by_ticket)
 
 
 def project_note(ticket, cfg):
     slug = project_slug(ticket, cfg)
     if slug:
-        return ("Project folder: flow-components/%s-brief (slug %s) is THIS ticket's own; work only in it. Another "
-                "folder of the brand belongs to another ticket: never read, build or publish from it.\n" % (slug, slug))
-    return ("Project folder: find THIS ticket's own one — flow-components/*-brief/ticket.txt = %s, or the one whose "
-            "flow-campaign.json holds the campaign above. Another folder of the brand belongs to another ticket: never "
-            "read, build or publish from it.\n" % ticket.get("id"))
+        return ("Project folder: this ticket's latest one is flow-components/%s-brief (slug %s). Never work INSIDE it "
+                "(it may hold someone else's later work): copy it for this round — `brief.sh fork %s %s-r<N> --ticket %s "
+                "--brief <the current brief file>` — and work only in the copy; it updates the same campaign in place. "
+                "Another folder of the brand belongs to another ticket: never read, build or publish from it.\n"
+                % (slug, slug, slug, slug, ticket.get("id")))
+    return ("Project folder: find THIS ticket's latest one — flow-components/*-brief/ticket.txt = %s, or the one whose "
+            "flow-campaign.json holds the campaign above — and copy it for this round (`brief.sh fork <it> <it>-r<N> "
+            "--ticket %s`); never work inside it. Another folder of the brand belongs to another ticket: never read, "
+            "build or publish from it.\n" % (ticket.get("id"), ticket.get("id")))
 
 
 def revision_note(ticket):
@@ -124,8 +137,8 @@ def rework_prompt(ticket, cfg, fresh_session):
         "question).\n"
         "%(project)s"
         "End with the list of revisions done, those you could not do, and the SAME preview link."
-        % {"title": ticket["title"], "id": ticket["id"], "server": cfg["mrm_server"],
-           "status": cfg["mrm_rework_status"],
+        % {"title": ticket["title"], "id": mrm_id(ticket), "server": cfg["mrm_server"],
+           "status": board_of(cfg, ticket)["rework"],
            "project": project_note(ticket, cfg),
            "link": (" " + ticket["link"]) if ticket.get("link") else ""})
     if fresh_session:
@@ -161,8 +174,33 @@ def build_prompt(ticket, cfg):
         "this project's own word from its brief (`mcdonalds-equativ-nov-2026-pm-snack`); never build in another "
         "ticket's folder, never push into its campaign.\n"
         "Build the campaign and put it into Flow."
-        % {"title": ticket["title"], "id": ticket["id"], "server": cfg["mrm_server"],
-           "priority": ticket.get("priority") or "-", "due": ticket.get("due_date") or "-"})
+        % {"title": ticket["title"], "id": mrm_id(ticket), "server": cfg["mrm_server"],
+           "priority": ticket.get("priority") or "-", "due": ticket.get("due_date") or "-"}
+        + stage_note(ticket, cfg))
+
+
+def stage_note(ticket, cfg):
+    """A ticket on a board other than the first (Design Production): update the campaign whose demo
+    link the ticket already has, unless the client asks for a new one; no link = a new campaign."""
+    b = board_of(cfg, ticket)
+    if b is boards(cfg)[0]:
+        return ""
+    return (
+        "\n\nThis is the %(space)s stage of the ticket (the final build, after the mockup).\n"
+        "First look for a Flow DEMO link the ticket already has: its deliverables / demo links "
+        "(mcp__%(server)s__get_ticket), the brief, its attachments and comments "
+        "(https://flow.sofiapulse.com/demo/...).\n"
+        "- A demo link is there and the client does NOT ask for a new link or a new campaign: that "
+        "campaign is THIS project. Find its local folder (the brief.sh project whose campaign it is) "
+        "and bring that SAME campaign to the production brief IN PLACE "
+        "(banner-kit:banner-flow-publisher, edits in place): the SAME link, no new campaign.\n"
+        "- No demo link, or the client asks for a new link / new campaign: a NEW project and a NEW "
+        "Flow campaign built from scratch by the brief. Its folder slug ends with `-%(word)s`; never "
+        "build in the mockup's folder, never push into or edit the mockup's campaign; name the "
+        "campaign with the brief's project name plus \"%(label)s\".\n"
+        "Say in your final message which of the two you did and why."
+        % {"space": b["space"], "server": cfg["mrm_server"], "label": b.get("label") or b["space"],
+           "word": (b.get("label") or b["space"]).lower().replace(" ", "-")})
 
 
 HANDIN_SCHEMA = {
@@ -183,8 +221,8 @@ def handin_prompt(ticket, cfg):
         "space='%(space)s'.\n"
         "Call no other tools. Report link_added and status_set as the tools answered, and in "
         "`detail` the tool's own words for anything refused or missing (e.g. a checklist)."
-        % {"id": ticket["id"], "link": ticket["link"], "server": cfg["mrm_server"],
-           "status": cfg["mrm_review_status"], "space": cfg["mrm_space"]})
+        % {"id": mrm_id(ticket), "link": ticket["link"], "server": cfg["mrm_server"],
+           "status": board_of(cfg, ticket)["done"], "space": board_of(cfg, ticket)["space"]})
 
 
 def handin_cmd(cfg, ticket):

@@ -16,6 +16,15 @@ DEFAULTS = {
     "mrm_status": "Assigned",
     "mrm_review_status": "Waiting Review",   # where an approved ticket goes, with its demo link
     "mrm_rework_status": "Rework Needed",    # a handed-in ticket the client sent back with revisions
+    # The MRM boards Sofia reads, each by the same rules: `new` = to build, `rework` = sent back with
+    # revisions, `done` = where an approved ticket goes. The first board's ticket keeps the plain MRM
+    # id in Sofia's journal; a ticket on another board is a separate project "<id>@<space>".
+    "boards": [
+        {"space": "Design Mockups", "new": "Assigned", "rework": "Rework Needed", "done": "Waiting Review",
+         "label": ""},
+        {"space": "Design Production", "new": "Assigned", "rework": "Sent but needs revision",
+         "done": "Ready", "label": "Production"},
+    ],
     "claude_bin": "claude",
     "build_model": None,             # None = Claude Code's own default
     "poll_model": "haiku",
@@ -92,3 +101,20 @@ def load_state():
 
 def save_state(state):
     write_json(path("state.json"), state)
+
+
+def boards(cfg):
+    return cfg.get("boards") or [{"space": cfg["mrm_space"], "new": cfg["mrm_status"],
+                                  "rework": cfg["mrm_rework_status"], "done": cfg["mrm_review_status"],
+                                  "label": ""}]
+
+
+def board_of(cfg, ticket):
+    """The board a ticket record belongs to (records from before boards existed: the first one)."""
+    all_boards = boards(cfg)
+    space = (ticket or {}).get("space")
+    return next((b for b in all_boards if b["space"] == space), all_boards[0])
+
+
+def mrm_id(ticket):
+    return ticket.get("mrm_id") or ticket["id"].split("@")[0]

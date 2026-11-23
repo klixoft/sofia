@@ -437,7 +437,7 @@ class Sofia:
 
     def hand_in(self, t):
         """Approved: put the Flow link into the ticket's Deliverables, then move it to review."""
-        status = self.cfg["mrm_review_status"]
+        status = config.board_of(self.cfg, t)["done"]
         if not t.get("link"):
             return self.say("Одобрено ✅\nСсылки на Flow у этого тикета нет, поэтому в MRM я ничего не "
                             "меняла: добавьте ссылку и статус %s вручную." % status, t)
@@ -460,7 +460,7 @@ class Sofia:
             t["handed_in"] = time.time()
             log("handed in", t["title"])
             return self.say("В MRM готово: ссылка в Deliverables, статус %s."
-                            % self.cfg["mrm_review_status"], t)
+                            % config.board_of(self.cfg, t)["done"], t)
         done = "ссылка добавлена, статус не сменился" if answer.get("link_added") else "ссылка не добавлена"
         why = (answer.get("detail") or (result or {}).get("result") or runner.tail(out + ".log")
                or "код %s" % exit_code)
@@ -543,16 +543,24 @@ class Sofia:
         self.state["poll_error"] = None
         first = not self.state["first_poll_done"]
         fresh, listed, rework = [], set(), set()
+        all_boards = config.boards(self.cfg)
         for item in tickets:
-            tid = item.get("ticket_id")
-            if not tid:
+            mrm = item.get("ticket_id")
+            if not mrm:
                 continue
+            board = next((b for b in all_boards if b["space"].lower() == (item.get("space") or "").lower()),
+                         all_boards[0])
+            # the same MRM ticket on another board (Production) is another project of Sofia's
+            tid = mrm if board is all_boards[0] else "%s@%s" % (mrm, board["space"])
             listed.add(tid)
-            fields = {"title": item.get("title") or tid, "priority": item.get("priority"),
+            title = item.get("title") or mrm
+            if board.get("label"):
+                title = "%s · %s" % (title, board["label"])
+            fields = {"title": title, "priority": item.get("priority"),
                       "due_date": item.get("due_date"), "reason": item.get("reason"),
-                      "brief_ready": bool(item.get("am_brief_ready"))}
+                      "brief_ready": bool(item.get("am_brief_ready")), "space": board["space"], "mrm_id": mrm}
             known = self.state["tickets"].get(tid)
-            if (item.get("mrm_status") or "").lower() == self.cfg["mrm_rework_status"].lower():
+            if (item.get("mrm_status") or "").lower() == board["rework"].lower():
                 rework.add(tid)
                 if known:
                     known.update(fields)
@@ -630,7 +638,7 @@ class Sofia:
             self.ensure_topic(t)
             return self.say("Тикет вернулся в %s, но собирала его не я — ссылки на кампанию во Flow у "
                             "меня нет. Пришлите её сюда (и правки, если они не в брифе) — внесу правки "
-                            "в ту же кампанию." % self.cfg["mrm_rework_status"], t)
+                            "в ту же кампанию." % config.board_of(self.cfg, t)["rework"], t)
         self.open_revision(t)
         t["from_mrm"] = True   # Sofia's own pick, not the user's words: waits while paused
         t.setdefault("inbox", []).append(runner.rework_prompt(t, self.cfg, fresh_session=False))
@@ -638,12 +646,12 @@ class Sofia:
         if self.manual():
             return self.say("Тикет вернулся в %s 🔁 (режим ✋ ручной). Нажмите — открою бриф заново, найду "
                             "правки и внесу их в ту же кампанию%s. Или напишите правки сами в этой теме."
-                            % (self.cfg["mrm_rework_status"], ": " + t["link"] if t.get("link") else ""),
+                            % (config.board_of(self.cfg, t)["rework"], ": " + t["link"] if t.get("link") else ""),
                             t, buttons=[("🔁 Внести правки", "rw:" + t["id"])])
         self.say("Тикет вернулся в %s 🔁\nОткрываю бриф заново, ищу в нём правки и вношу их в ту же "
                  "кампанию%s. Пришлю ссылку с кнопкой «Одобрить». Если правки пришли отдельно — "
                  "напишите их или приложите PDF в этой теме."
-                 % (self.cfg["mrm_rework_status"], ": " + t["link"] if t.get("link") else ""), t)
+                 % (config.board_of(self.cfg, t)["rework"], ": " + t["link"] if t.get("link") else ""), t)
 
     def ensure_topic(self, t):
         if t.get("thread_id") or t.get("root_message"):
@@ -698,7 +706,8 @@ class Sofia:
                                                     t.get("priority") or "—", t.get("due_date") or "—"))
         if rework:
             lines.append("")
-            lines.append("🔁 %s (%d):" % (self.cfg["mrm_rework_status"], len(rework)))
+            lines.append("🔁 Вернулись с правками (%s) — %d:" % (
+                " / ".join(b["rework"] for b in config.boards(self.cfg)), len(rework)))
             for t in rework:
                 lines.append("%s — %s · %s · срок %s" % (self.rework_label(t), t["title"],
                                                         t.get("priority") or "—", t.get("due_date") or "—"))
