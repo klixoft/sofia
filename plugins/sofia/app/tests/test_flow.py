@@ -323,6 +323,28 @@ class RulesTest(FlowTest):
         self.spin(lambda: self.state("rfp") == "review")
         self.assertTrue(any("Бриф готов" in m["text"] for m in self.fake.sent()))
 
+    def test_ticket_gone_from_mrm_is_closed_here_and_comes_back(self):
+        tickets = self.sofia.state["tickets"]
+        self.spin(lambda: len(tickets) == 2)
+        self.sofia.state["tickets"]["t-high"]["state"] = "review"   # waiting for the user
+        def poll(rows):
+            self.set_tickets(rows)
+            self.sofia.state["last_poll"] = 0
+            n = len([c for c in self.claude_calls()])
+            self.spin(lambda: len(self.claude_calls()) > n and "poll" not in self.sofia.procs)
+        low = [{"ticket_id": "t-low", "title": "Low Brand"}]
+        poll([])                                            # an empty answer closes nothing
+        self.assertEqual(self.state("t-high"), "review")
+        poll(low)                                           # one miss is not enough
+        self.assertEqual(self.state("t-high"), "review")
+        poll(low)
+        self.assertEqual(self.state("t-high"), "closed")
+        self.assertEqual(self.state("t-low"), "backlog")
+        self.assertTrue(any("Закрыла у себя" in m["text"] and "High Brand" in m["text"] for m in self.fake.sent()))
+        self.assertNotIn("set_status", open(os.environ["FAKE_CLAUDE_LOG"]).read())   # MRM untouched
+        poll(low + [{"ticket_id": "t-high", "title": "High Brand"}])
+        self.assertEqual(self.state("t-high"), "review")    # back where it was
+
     test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
 
 

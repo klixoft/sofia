@@ -11,6 +11,8 @@ from .telegram import Telegram, TelegramError
 PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
 IDLE_STATES = ("review", "question", "failed", "approved")
 RESTARTABLE = IDLE_STATES + ("running", "queued")   # taken into work: /restart builds it from scratch
+CLOSABLE = IDLE_STATES + ("queued", "backlog", "hold")  # closed here when it leaves MRM (never a live run)
+CLOSE_AFTER_MISSES = 2   # MRM polls in a row without the ticket before it is closed (one bad poll is not enough)
 HELPER_TIMEOUT = 600     # an MRM poll or hand-in that runs this long is stuck
 LIST_FRESH = 60          # /list answers at once when MRM was checked this recently
 ALERT_REPEAT = 1800      # the same alert is not repeated more often than this
@@ -93,6 +95,9 @@ class Sofia:
             return
         text = (msg.get("text") or msg.get("caption") or "").strip()
         ticket = self.ticket_of(msg)
+        if ticket and ticket["state"] == "closed" and not text.startswith("/"):
+            return self.say("Этот тикет у меня закрыт: в MRM его больше нет на вас. Если он вернётся "
+                            "в MRM, я продолжу.", ticket)
         if text.startswith("/"):
             return self.on_command(text.split()[0].split("@")[0].lower(), ticket)
         if not ticket:
@@ -373,6 +378,10 @@ class Sofia:
             known = self.state["tickets"].get(tid)
             if known:
                 known.update(fields)
+                if known["state"] == "closed":   # back in MRM: carry on where it was
+                    known["state"] = known.pop("closed_from", None) or "backlog"
+                    known.pop("closed_at", None)
+                    self.say("Тикет снова в MRM на вас — вернула: %s" % known["title"], known)
                 if known["state"] == "hold" and self.kind(known)[1]:
                     known["state"] = "queued"
                     self.say("Бриф готов — беру в работу: %s" % known["title"])
@@ -381,11 +390,25 @@ class Sofia:
             record["state"] = "backlog" if first else ("queued" if self.kind(record)[1] else "hold")
             self.state["tickets"][tid] = record
             fresh.append(record)
+        closed = []
         for t in self.state["tickets"].values():
             t["listed"] = t["id"] in listed   # still Assigned to you in MRM right now
+            if t["listed"]:
+                t.pop("missed", None)
+            elif tickets and t["state"] in CLOSABLE and t["id"] not in self.procs:
+                # an empty answer may be an MRM hiccup, so it never counts as a miss
+                t["missed"] = t.get("missed", 0) + 1
+                if t["missed"] >= CLOSE_AFTER_MISSES:
+                    # closed in Sofia's own journal only; nothing is changed in MRM
+                    t.update(closed_from=t["state"], state="closed", closed_at=time.time(), inbox=[])
+                    t.pop("missed", None)
+                    closed.append(t)
         self.state["first_poll_done"] = True
         self.state["last_poll_ok"] = time.time()
-        log("poll: %d tickets, %d new" % (len(tickets), len(fresh)))
+        log("poll: %d tickets, %d new, %d closed" % (len(tickets), len(fresh), len(closed)))
+        if closed:
+            self.say("Закрыла у себя — в MRM их больше нет на вас (в MRM ничего не меняла):\n"
+                     + "\n".join(t["title"] for t in closed), silent=True)
         if first and fresh:
             self.say("В MRM уже есть %d тикетов %s. Какие взять в работу? Новые дальше беру сама: "
                      "proactive сразу, RFP — когда у него появится brief ready."
