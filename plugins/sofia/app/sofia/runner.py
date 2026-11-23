@@ -262,6 +262,38 @@ def transcript_path(session_id):
     return found[0] if found else None
 
 
+ROLES = {"banner-kit-researcher": "исследование бренда", "banner-unit-builder": "сборщик",
+         "banner-set-builder": "сборщик набора", "banner-qa-reviewer": "QA-проверка",
+         "banner-art-director": "арт-директор", "banner-flow-publisher": "публикация во Flow",
+         "banner-learner": "правило в кит"}
+
+
+def agents(session_id):
+    """-> the session's subagents, oldest first: [{role, what, done, started, last}].
+
+    Read from the .meta.json files Claude Code writes beside each subagent's transcript."""
+    main = transcript_path(session_id) if session_id else None
+    if not main:
+        return []
+    found = []
+    for meta_path in glob.glob(os.path.join(main[:-len(".jsonl")], "subagents", "*.meta.json")):
+        try:
+            with open(meta_path, encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            continue
+        log_path = meta_path[:-len(".meta.json")] + ".jsonl"
+        try:
+            st = os.stat(log_path)
+        except OSError:
+            st = os.stat(meta_path)
+        kind = (meta.get("agentType") or "агент").split(":")[-1]
+        found.append({"role": ROLES.get(kind, kind), "what": (meta.get("description") or "").strip(),
+                      "done": bool(meta.get("finished")),
+                      "started": getattr(st, "st_birthtime", st.st_mtime), "last": st.st_mtime})
+    return sorted(found, key=lambda a: a["started"])
+
+
 def progress(session_id):
     """-> (time of the session's last sign of life, what it last said or did).
 

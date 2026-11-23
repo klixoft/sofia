@@ -523,7 +523,8 @@ class HeartbeatTest(FlowTest):
              "started": now - 1800, "thread_id": 5}
         self.sofia.state["tickets"]["h"] = t
         self.sofia.heartbeat(t)
-        self.assertIn("30 мин · Собираю OLV и CTV.", self.fake.sent()[-1]["text"])
+        self.assertIn("30 мин в работе", self.fake.sent()[-1]["text"])
+        self.assertIn("Координатор: Собираю OLV и CTV.", self.fake.sent()[-1]["text"])
         self.assertTrue(self.fake.sent()[-1]["disable_notification"])
         count = len(self.fake.sent())
         self.sofia.heartbeat(t)                      # too soon: nothing new
@@ -539,6 +540,21 @@ class HeartbeatTest(FlowTest):
         t["checked_at"] = 0
         self.sofia.heartbeat(t)
         self.assertIn("снова работает", self.fake.sent()[-1]["text"])
+        # the agents at work are named, the finished ones counted
+        sub = os.path.join(cc, "projects", "p", "sid-1", "subagents")
+        os.makedirs(sub)
+        for name, kind, what, fin in (("a1", "banner-kit:banner-kit-researcher", "Brand kit", True),
+                                      ("a2", "banner-kit:banner-unit-builder", "OLV builder", True),
+                                      ("a3", "banner-kit:banner-unit-builder", "CTV builder", True),
+                                      ("a4", "banner-kit:banner-qa-reviewer", "QA round 1", False)):
+            json.dump(dict({"agentType": kind, "description": what}, **({"finished": True} if fin else {})),
+                      open(os.path.join(sub, name + ".meta.json"), "w"))
+            open(os.path.join(sub, name + ".jsonl"), "w").close()
+        t["checked_at"] = t["progress_at"] = 0
+        self.sofia.heartbeat(t)
+        text = self.fake.sent()[-1]["text"]
+        self.assertIn("Сейчас: QA-проверка — QA round 1", text)
+        self.assertIn("Готово: исследование бренда, сборщик ×2", text)
         del os.environ["CLAUDE_CONFIG_DIR"]
 
     test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None

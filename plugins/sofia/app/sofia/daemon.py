@@ -770,12 +770,32 @@ class Sofia:
         if now - t.get("progress_at", t.get("started", now)) < self.cfg["progress_minutes"] * 60:
             return
         t["progress_at"] = now
-        if text and text != t.get("progress_text"):
-            t["progress_text"] = text
-            self.say("⏳ %d мин · %s" % (minutes, text), t, silent=True)
-        else:
-            self.say("⏳ %d мин · работаю, последняя активность %d мин назад" % (minutes, silent_for),
-                     t, silent=True)
+        t["progress_text"] = text
+        self.say(self.progress_report(t, minutes, silent_for, text), t, silent=True)
+
+    @staticmethod
+    def progress_report(t, minutes, silent_for, text):
+        """What the session is doing, in words: the agents at work now, what is done, its last line."""
+        now = time.time()
+        crew = runner.agents(t.get("session_id"))
+        busy = [a for a in crew if not a["done"]]
+        done = [a for a in crew if a["done"]]
+        lines = ["⏳ %d мин в работе" % minutes]
+        for a in busy:
+            lines.append("Сейчас: %s — %s (%d мин)" % (a["role"], a["what"] or "без описания",
+                                                     (now - a["started"]) / 60))
+        if not busy:
+            lines.append("Сейчас: координатор%s" % (" (последняя активность %d мин назад)" % silent_for
+                                                     if silent_for else ""))
+        if done:
+            counts = {}
+            for a in done:
+                counts[a["role"]] = counts.get(a["role"], 0) + 1
+            lines.append("Готово: " + ", ".join(r + (" ×%d" % n if n > 1 else "")
+                                                for r, n in counts.items()))
+        if text:
+            lines.append("Координатор: " + text[:400])
+        return "\n".join(lines)
 
     def kill(self, ticket):
         try:
