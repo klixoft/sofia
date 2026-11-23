@@ -399,6 +399,116 @@ class RulesTest(FlowTest):
     test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
 
 
+class RevisionTest(FlowTest):
+    """A delivered ticket gets revisions: by hand in Telegram, or by MRM's Rework Needed."""
+    def setUp(self):
+        super().setUp()
+        from sofia import runner
+        self._tp = runner.transcript_path
+        runner.transcript_path = lambda sid: "/fake/%s.jsonl" % sid if sid else None   # the session is on disk
+        self.addCleanup(setattr, runner, "transcript_path", self._tp)
+        tickets = self.sofia.state["tickets"]
+        self.spin(lambda: len(tickets) == 2)
+        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:t-high", "message": {"message_id": 1}})
+        self.spin(lambda: self.state("t-high") == "review")
+        self.fake.push(callback_query={"id": "c2", "from": {"id": USER}, "data": "ap:t-high", "message": {"message_id": 2}})
+        self.spin(lambda: tickets["t-high"].get("handed_in"))
+        self.high = tickets["t-high"]
+
+    def runs(self):
+        return [c["args"] for c in self.claude_calls() if "--json-schema" not in c["args"]]
+
+    def poll(self, rows):
+        self.set_tickets(rows)
+        self.sofia.state["last_poll"] = 0
+        n = len(self.claude_calls())
+        self.spin(lambda: len(self.claude_calls()) > n and "poll" not in self.sofia.procs)
+
+    def test_revisions_by_hand_after_the_ticket_was_closed(self):
+        self.high.update(state="closed", closed_from="approved")   # left MRM's Assigned list
+        n = len(self.runs())
+        self.fake.push(message={"message_id": 600, "chat": {"id": CHAT}, "from": {"id": USER},
+                                "message_thread_id": self.high["thread_id"], "text": "Пришли правки: логотип крупнее"})
+        self.spin(lambda: len(self.runs()) > n and self.state("t-high") == "review")
+        run = self.runs()[-1]
+        self.assertEqual(run[run.index("--resume") + 1], self.high["session_id"])   # the same session
+        self.assertIn("REVISIONS", run[1])
+        self.assertIn("SAME Flow campaign", run[1])
+        self.assertIn("https://flow.example/c/1", run[1])
+        self.assertIn("логотип крупнее", run[1])
+        self.assertTrue(any("Приняла правки" in m["text"] for m in self.fake.sent()))
+        last = self.fake.sent()[-1]
+        self.assertEqual(last["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "ap:t-high")
+        self.poll([]) ; self.poll([]) ; self.poll([{"ticket_id": "x", "title": "X"}])
+        self.poll([{"ticket_id": "x", "title": "X"}])
+        self.assertEqual(self.state("t-high"), "review")   # under revision: never closed by itself
+        self.fake.push(callback_query={"id": "c3", "from": {"id": USER}, "data": "ap:t-high", "message": {"message_id": 3}})
+        self.spin(lambda: len([c for c in self.claude_calls() if "add_demo_link" in c["args"][1]]) == 2)
+        handin = [c["args"] for c in self.claude_calls() if "add_demo_link" in c["args"][1]][-1]
+        self.assertIn("status='Waiting Review'", handin[1])
+        self.assertFalse(self.high.get("revision"))
+
+    def test_a_message_in_the_group_asks_which_ticket(self):
+        n = len(self.runs())
+        self.fake.push(message={"message_id": 601, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "Правки по High"})
+        self.sofia.tick(tg_timeout=0)
+        ask = self.fake.sent()[-1]
+        self.assertIn("К какому тикету", ask["text"])
+        self.assertEqual(ask["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "rv:t-high")
+        self.fake.push(callback_query={"id": "c4", "from": {"id": USER}, "data": "rv:t-high", "message": {"message_id": 9}})
+        self.spin(lambda: len(self.runs()) > n and self.state("t-high") == "review")
+        self.assertIn("Правки по High", self.runs()[-1][1])
+        self.assertIn("REVISIONS", self.runs()[-1][1])
+
+    def test_rework_needed_in_mrm_starts_revisions_from_the_brief(self):
+        n = len(self.runs())
+        self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
+        self.spin(lambda: len(self.runs()) > n and self.state("t-high") == "review")
+        run = self.runs()[-1]
+        self.assertIn("--resume", run)
+        self.assertIn("back in Rework Needed", run[1])
+        self.assertIn("download the CURRENT version", run[1])
+        self.assertIn("SAME Flow campaign https://flow.example/c/1", run[1])
+        self.assertTrue(any("вернулся в Rework Needed" in m["text"] for m in self.fake.sent()))
+        poll = [c["args"] for c in self.claude_calls() if "--json-schema" in c["args"]][-1][1]
+        self.assertIn("status='Rework Needed'", poll)
+        self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
+        self.assertEqual(len(self.runs()), n + 1)          # still in Rework: not started twice
+        self.fake.push(callback_query={"id": "c5", "from": {"id": USER}, "data": "ap:t-high", "message": {"message_id": 5}})
+        self.spin(lambda: len([c for c in self.claude_calls() if "add_demo_link" in c["args"][1]]) == 2)
+        self.poll([{"ticket_id": "x", "title": "X"}])        # now in Waiting Review
+        self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
+        self.spin(lambda: len(self.runs()) == n + 2)       # a second round of revisions starts again
+
+    def test_old_session_gone_starts_a_new_revision_session(self):
+        from sofia import runner
+        runner.transcript_path = lambda sid: None
+        old = self.high["session_id"]
+        self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
+        self.spin(lambda: self.state("t-high") == "review" and self.high["session_id"] != old)
+        run = self.runs()[-1]
+        self.assertNotIn("--resume", run)
+        self.assertIn("Revisions for an existing project", run[1])
+
+    def test_rework_for_a_ticket_sofia_never_built_asks_for_the_link(self):
+        n = len(self.runs())
+        self.poll([{"ticket_id": "t-old", "title": "Old Brand", "mrm_status": "Rework Needed"}])
+        t = self.sofia.state["tickets"]["t-old"]
+        self.assertEqual(t["state"], "question")
+        self.assertEqual(len(self.runs()), n)
+        self.assertIn("ссылки на кампанию", self.fake.sent()[-1]["text"])
+        self.fake.push(message={"message_id": 602, "chat": {"id": CHAT}, "from": {"id": USER},
+                                "message_thread_id": t["thread_id"], "text": "https://flow.example/c/9"})
+        self.spin(lambda: len(self.runs()) > n and t["state"] == "review")
+        self.assertIn("Revisions for an existing project", self.runs()[-1][1])
+        self.assertIn("https://flow.example/c/9", self.runs()[-1][1])
+
+
+
+for _name in [n for n in vars(FlowTest) if n.startswith("test_")]:
+    setattr(RevisionTest, _name, None)   # RevisionTest runs only its own tests
+
+
 class HeartbeatTest(FlowTest):
     def test_progress_and_stall(self):
         cc = os.path.join(self.tmp, "cc")

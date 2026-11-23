@@ -10,7 +10,7 @@ from . import config, runner, transcribe
 from .telegram import Telegram, TelegramError
 
 PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
-IDLE_STATES = ("review", "question", "failed", "approved")
+IDLE_STATES = ("review", "question", "failed", "approved", "rework")   # rework = revisions wait for a slot
 RESTARTABLE = IDLE_STATES + ("running", "queued")   # taken into work: /restart builds it from scratch
 CLOSABLE = IDLE_STATES + ("queued", "backlog", "hold")  # closed here when it leaves MRM (never a live run)
 CLOSE_AFTER_MISSES = 2   # MRM polls in a row without the ticket before it is closed (one bad poll is not enough)
@@ -111,25 +111,58 @@ class Sofia:
             return
         text = (msg.get("text") or msg.get("caption") or "").strip()
         ticket = self.ticket_of(msg)
-        if ticket and ticket["state"] == "closed" and not text.startswith("/"):
-            return self.say("Этот тикет у меня закрыт: в MRM его больше нет на вас. Если он вернётся "
-                            "в MRM, я продолжу.", ticket)
         if text.startswith("/"):
             words = text.split()
             return self.on_command(words[0].split("@")[0].lower(), ticket, " ".join(words[1:]))
         if not ticket:
-            if text or msg.get("voice"):
-                self.say("Напишите правки в теме нужного тикета. Команды: /status /list /restart "
-                         "/pause /ready /poll /model")
-            return
+            return self.general_message(msg, text)
         feedback = self.message_to_text(msg, text, ticket)
-        if not feedback:
-            return
+        if feedback:
+            self.take_feedback(ticket, feedback)
+
+    def take_feedback(self, ticket, feedback):
+        """A message for a ticket. One already delivered (approved, or closed because it left MRM)
+        gets it as revisions to apply to the same Flow campaign."""
+        if ticket["state"] in ("approved", "closed") or ticket.get("revision"):
+            first = not ticket.get("revision")
+            self.open_revision(ticket)
+            ticket.setdefault("inbox", []).append(
+                (runner.revision_note(ticket) + "\n\n" if first else "") + "Message from the user "
+                "(Telegram):\n" + feedback)
+            if ticket["id"] in self.procs:
+                return self.say("Приняла правки. Передам, как только закончится текущий шаг.", ticket)
+            return self.say("Приняла правки — внесу их в ту же кампанию%s и пришлю ссылку с кнопкой "
+                            "«Одобрить»." % (": " + ticket["link"] if ticket.get("link") else ""), ticket)
         ticket.setdefault("inbox", []).append(feedback)
         if ticket["id"] in self.procs:
             self.say("Приняла. Передам, как только закончится текущий шаг.", ticket)
         else:
             self.say("Приняла, передаю в работу.", ticket)
+
+    def open_revision(self, t):
+        """Back into work for revisions; it stays open (never auto-closed) until it is approved."""
+        t["revision"] = True
+        for key in ("closed_from", "closed_at", "missed", "handed_in"):
+            t.pop(key, None)
+        if t["id"] not in self.procs and t["state"] in ("approved", "closed", "review", "failed"):
+            t["state"] = "rework"
+
+    def general_message(self, msg, text):
+        """A message in the group itself, not in a ticket's topic: ask which ticket it is for."""
+        if not (text or msg.get("voice") or msg.get("photo") or msg.get("document")):
+            return
+        choices = sorted([t for t in self.state["tickets"].values() if t.get("link") or t.get("built")],
+                         key=lambda t: -(t.get("approved_at") or t.get("started") or t.get("first_seen") or 0))
+        if not choices:
+            return self.say("Напишите правки в теме нужного тикета. Команды: /status /list /restart "
+                            "/pause /ready /poll /model")
+        feedback = self.message_to_text(msg, text, None)
+        if not feedback:
+            return
+        self.state.setdefault("unrouted", []).append(feedback)
+        self.say("К какому тикету это сообщение? Нажмите — передам его туда как правки (в ту же "
+                 "кампанию во Flow).", buttons=[("✏️ " + t["title"][:55], "rv:" + t["id"])
+                                                for t in choices[:12]])
 
     def ticket_of(self, msg):
         tid = self.state["threads"].get(str(msg.get("message_thread_id")))
@@ -140,7 +173,7 @@ class Sofia:
     def message_to_text(self, msg, text, ticket):
         """Turn a Telegram message (text / voice / photo / file) into text for the session."""
         parts = [text] if text else []
-        folder = config.path("runs", ticket["id"], "inbox")
+        folder = config.path("runs", ticket["id"] if ticket else "_group", "inbox")
         os.makedirs(folder, exist_ok=True)
         voice = msg.get("voice") or msg.get("audio") or msg.get("video_note")
         try:
@@ -303,9 +336,19 @@ class Sofia:
             self.tg.clear_buttons(self.chat, msg.get("message_id"))
             self.set_model(value)
             note = "Модель: " + self.model_label(value)
+        elif data.startswith("rv:"):
+            t = self.state["tickets"].get(data[3:])
+            waiting = self.state.pop("unrouted", [])
+            self.tg.clear_buttons(self.chat, msg.get("message_id"))
+            if t and waiting:
+                self.take_feedback(t, "\n\n".join(waiting))
+                note = "Передала: " + t["title"][:150]
+            else:
+                note = "Нечего передавать"
         elif data.startswith("ap:"):
             t = self.state["tickets"].get(data[3:])
             if t:
+                t.pop("revision", None)
                 t["state"] = "approved"
                 t["approved_at"] = time.time()
                 self.tg.clear_buttons(self.chat, msg.get("message_id"))
@@ -362,7 +405,8 @@ class Sofia:
             self.state.get("paused_by"), "остановилась после сбоя")
         lines = ["Пауза ⏸ (%s). Сама проекты не запускаю, выбранные вами — запускаю. Снять: /ready"
                  % why if self.state["paused"] else "Работаю ▶"]
-        for key, label in (("running", "В работе"), ("question", "Жду вашего ответа"),
+        for key, label in (("running", "В работе"), ("rework", "Правки ждут запуска"),
+                           ("question", "Жду вашего ответа"),
                            ("review", "На проверке у вас"), ("failed", "С ошибкой")):
             for title in groups.get(key, []):
                 lines.append("%s: %s" % (label, title))
@@ -423,7 +467,7 @@ class Sofia:
             return self.poll_problem(str(why)[:500])
         self.state["poll_error"] = None
         first = not self.state["first_poll_done"]
-        fresh, listed = [], set()
+        fresh, listed, rework = [], set(), set()
         for item in tickets:
             tid = item.get("ticket_id")
             if not tid:
@@ -433,6 +477,13 @@ class Sofia:
                       "due_date": item.get("due_date"), "reason": item.get("reason"),
                       "brief_ready": bool(item.get("am_brief_ready"))}
             known = self.state["tickets"].get(tid)
+            if (item.get("mrm_status") or "").lower() == self.cfg["mrm_rework_status"].lower():
+                rework.add(tid)
+                if known:
+                    known.update(fields)
+                self.rework_from_mrm(known or dict(fields, id=tid, inbox=[], runs=0,
+                                                   first_seen=time.time(), state="question"))
+                continue
             if known:
                 known.update(fields)
                 if known["state"] == "closed":   # back in MRM: carry on where it was
@@ -449,8 +500,10 @@ class Sofia:
             fresh.append(record)
         closed = []
         for t in self.state["tickets"].values():
-            t["listed"] = t["id"] in listed   # still Assigned to you in MRM right now
-            if t["listed"]:
+            t["listed"] = t["id"] in listed   # still Assigned (or Rework Needed) to you in MRM
+            if tickets and t["id"] not in rework:   # an empty answer may be an MRM hiccup
+                t.pop("in_rework", None)
+            if t["listed"] or t.get("revision"):
                 t.pop("missed", None)
             elif tickets and t["state"] in CLOSABLE and t["id"] not in self.procs:
                 # an empty answer may be an MRM hiccup, so it never counts as a miss
@@ -475,6 +528,37 @@ class Sofia:
             self.say("Новые тикеты ждут brief ready:\n" + "\n".join(
                 "%s — %s" % (self.kind(t)[0], t["title"]) for t in held))
         self.answer_lists()
+
+    def rework_from_mrm(self, t):
+        """The ticket is in Rework Needed in MRM. On the way in (once): take its revisions from the
+        brief again and apply them to the same campaign."""
+        if t.get("in_rework") or t.get("revision"):   # already seen, or revisions already under way
+            t["in_rework"] = True
+            return
+        t["in_rework"] = True
+        if t["id"] not in self.state["tickets"]:   # not built by Sofia: no campaign to edit yet
+            self.state["tickets"][t["id"]] = t
+            t["revision"] = True
+            self.ensure_topic(t)
+            return self.say("Тикет вернулся в %s, но собирала его не я — ссылки на кампанию во Flow у "
+                            "меня нет. Пришлите её сюда (и правки, если они не в брифе) — внесу правки "
+                            "в ту же кампанию." % self.cfg["mrm_rework_status"], t)
+        self.open_revision(t)
+        t.setdefault("inbox", []).append(runner.rework_prompt(t, self.cfg, fresh_session=False))
+        self.ensure_topic(t)
+        self.say("Тикет вернулся в %s 🔁\nОткрываю бриф заново, ищу в нём правки и вношу их в ту же "
+                 "кампанию%s. Пришлю ссылку с кнопкой «Одобрить». Если правки пришли отдельно — "
+                 "напишите их или приложите PDF в этой теме."
+                 % (self.cfg["mrm_rework_status"], ": " + t["link"] if t.get("link") else ""), t)
+
+    def ensure_topic(self, t):
+        if t.get("thread_id") or t.get("root_message"):
+            return
+        try:
+            t["thread_id"] = self.tg.create_topic(self.chat, t["title"])
+            self.state["threads"][str(t["thread_id"])] = t["id"]
+        except TelegramError as e:
+            log("no topic for", t["title"], "-", e)   # plain group: reply chains instead
 
     @staticmethod
     def kind(t):
@@ -542,10 +626,18 @@ class Sofia:
 
     def start_run(self, t, feedback, nudge=False):
         resume = bool(t.get("built"))
+        if resume and t.get("revision") and not runner.transcript_path(t.get("session_id")):
+            resume = False   # the old session is gone (another computer, cleaned up): a new one
         if nudge:
             prompt = NUDGE
         elif resume:
-            prompt = "Message from the user (Telegram):\n" + feedback
+            prompt = feedback if t.get("revision") else "Message from the user (Telegram):\n" + feedback
+        elif t.get("revision"):
+            t["session_id"] = str(uuid.uuid4())
+            prompt = runner.rework_prompt(t, self.cfg, fresh_session=True)
+            self.ensure_topic(t)
+            if feedback:
+                prompt += "\n\n" + feedback
         else:
             t["session_id"] = str(uuid.uuid4())
             prompt = runner.build_prompt(t, self.cfg)

@@ -158,7 +158,7 @@ def cmd_status(_args):
     for t in state["tickets"].values():
         counts[t["state"]] = counts.get(t["state"], 0) + 1
     print("Пауза" if state["paused"] else "Работает (если запущена)")
-    for key in ("running", "question", "review", "queued", "backlog", "failed", "approved"):
+    for key in ("running", "rework", "question", "review", "queued", "backlog", "failed", "approved"):
         print("  %-9s %d" % (key, counts.get(key, 0)))
     for t in state["tickets"].values():
         if t["state"] in ("running", "question", "review", "failed") and t.get("session_id"):

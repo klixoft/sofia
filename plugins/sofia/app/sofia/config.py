@@ -14,6 +14,7 @@ DEFAULTS = {
     "mrm_space": "Design Mockups",
     "mrm_status": "Assigned",
     "mrm_review_status": "Waiting Review",   # where an approved ticket goes, with its demo link
+    "mrm_rework_status": "Rework Needed",    # a handed-in ticket the client sent back with revisions
     "claude_bin": "claude",
     "build_model": None,             # None = Claude Code's own default
     "poll_model": "haiku",

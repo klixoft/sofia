@@ -30,7 +30,8 @@ POLL_SCHEMA = {
         "properties": {
             "ticket_id": {"type": "string"}, "title": {"type": "string"},
             "priority": {"type": "string"}, "due_date": {"type": ["string", "null"]},
-            "reason": {"type": ["string", "null"]}, "am_brief_ready": {"type": "boolean"}},
+            "reason": {"type": ["string", "null"]}, "am_brief_ready": {"type": "boolean"},
+            "mrm_status": {"type": "string"}},
         "required": ["ticket_id", "title"]}}},
     "required": ["tickets"],
 }
@@ -38,11 +39,53 @@ POLL_SCHEMA = {
 
 def poll_prompt(cfg):
     return (
-        "Call the tool mcp__%s__list_tickets (load it with ToolSearch if it is deferred) with "
-        "space='%s', designer='me', status='%s', limit=100. Return every ticket it lists "
-        "(ticket_id, title, priority, due_date, reason, am_brief_ready) exactly as the tool gives "
-        "them, nothing invented. Call no other tools and "
-        "change nothing." % (cfg["mrm_server"], cfg["mrm_space"], cfg["mrm_status"]))
+        "Call the tool mcp__%(server)s__list_tickets (load it with ToolSearch if it is deferred) "
+        "twice: with space='%(space)s', designer='me', status='%(new)s', limit=100, and with "
+        "space='%(space)s', designer='me', status='%(rework)s', limit=100. Return every ticket of "
+        "both answers (ticket_id, title, priority, due_date, reason, am_brief_ready) exactly as the "
+        "tool gives them, nothing invented, and in `mrm_status` the status of the call that listed "
+        "it ('%(new)s' or '%(rework)s'). Call no other tools and change nothing."
+        % {"server": cfg["mrm_server"], "space": cfg["mrm_space"], "new": cfg["mrm_status"],
+           "rework": cfg["mrm_rework_status"]})
+
+
+# Put before the user's words when a delivered ticket gets revisions in Telegram.
+REVISION_NOTE = (
+    "REVISIONS to the campaign you already delivered for this ticket%(link)s. Apply them IN PLACE to "
+    "that SAME Flow campaign (banner-kit:banner-flow-publisher, edits in place): never a new "
+    "campaign, never a rebuild from scratch, change only what the revisions ask. End with what you "
+    "changed, what you could not, and the SAME preview link.")
+
+
+def revision_note(ticket):
+    return REVISION_NOTE % {"link": (" (" + ticket["link"] + ")") if ticket.get("link") else ""}
+
+
+def rework_prompt(ticket, cfg, fresh_session):
+    """The ticket came back in MRM's Rework Needed: find the revisions in the brief and apply them."""
+    text = (
+        "MRM ticket \"%(title)s\" (ticket_id %(id)s) is back in %(status)s: the client sent "
+        "revisions to the campaign that was already delivered.\n"
+        "1. Read the brief again from the MRM connector (mcp__%(server)s__get_brief and "
+        "mcp__%(server)s__ticket_attachments, load them with ToolSearch). The brief of an RFP is "
+        "the Google Drive document or PDF linked at the beginning or end of `source_brief` (and in "
+        "`source_links`): open that link AGAIN and download the CURRENT version, do not rely on an "
+        "older copy. The revisions are usually added as new pages or sections (Revision, Feedback, "
+        "R1 / R2, comments, a dated block). Find every one of them, compare with what is built, and "
+        "list them.\n"
+        "2. Apply only those revisions, IN PLACE, to the SAME Flow campaign%(link)s "
+        "(banner-kit:banner-flow-publisher, edits in place): never a new campaign, never a rebuild "
+        "from scratch.\n"
+        "3. If you find no revisions in the brief, change nothing and say so (SOFIA_STATUS: "
+        "question).\n"
+        "End with the list of revisions done, those you could not do, and the SAME preview link."
+        % {"title": ticket["title"], "id": ticket["id"], "server": cfg["mrm_server"],
+           "status": cfg["mrm_rework_status"],
+           "link": (" " + ticket["link"]) if ticket.get("link") else ""})
+    if fresh_session:
+        text = ("/banner-kit:banner-brief Revisions for an existing project (this is not a new "
+                "build).\n" + text)
+    return text
 
 
 def build_prompt(ticket, cfg):
