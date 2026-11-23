@@ -509,6 +509,40 @@ for _name in [n for n in vars(FlowTest) if n.startswith("test_")]:
     setattr(RevisionTest, _name, None)   # RevisionTest runs only its own tests
 
 
+class SoftPauseTest(FlowTest):
+    def test_pause_finishes_what_is_started_and_starts_nothing_new(self):
+        tickets = self.sofia.state["tickets"]
+        self.spin(lambda: len(tickets) == 2)
+        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:t-high", "message": {"message_id": 1}})
+        self.sofia.tick(tg_timeout=0)
+        self.assertIn("t-high", self.sofia.procs)                     # building
+        self.fake.push(message={"message_id": 700, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/pause"})
+        self.sofia.tick(tg_timeout=0)
+        said = [m["text"] for m in self.fake.sent()]
+        self.assertTrue(any("Доделываю начатое (1): High Brand" in x for x in said))
+        self.spin(lambda: self.state("t-high") == "review")            # the started one is finished
+        self.spin(lambda: any("Начатое доделала" in m["text"] for m in self.fake.sent()))
+        # MRM is still read; a new proactive ticket and a Rework Needed one wait for /ready
+        self.sofia.state["tickets"]["t-high"]["state"] = "approved"
+        self.set_tickets([{"ticket_id": "t-pro", "title": "Pro Brand", "reason": "proactive"},
+                          {"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
+        self.sofia.state["last_poll"] = 0
+        self.spin(lambda: "t-pro" in tickets)
+        for _ in range(5):
+            self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.state("t-pro"), "queued")
+        self.assertEqual(self.state("t-high"), "rework")
+        # the user's own revisions run even on pause
+        self.fake.push(message={"message_id": 701, "chat": {"id": CHAT}, "from": {"id": USER},
+                                "message_thread_id": tickets["t-high"]["thread_id"], "text": "Логотип крупнее"})
+        self.spin(lambda: self.state("t-high") == "review")
+        self.assertEqual(self.state("t-pro"), "queued")
+        self.fake.push(message={"message_id": 702, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/ready"})
+        self.spin(lambda: self.state("t-pro") == "review")
+
+    test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
+
+
 class HeartbeatTest(FlowTest):
     def test_progress_and_stall(self):
         cc = os.path.join(self.tmp, "cc")

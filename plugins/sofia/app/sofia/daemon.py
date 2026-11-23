@@ -123,6 +123,7 @@ class Sofia:
     def take_feedback(self, ticket, feedback):
         """A message for a ticket. One already delivered (approved, or closed because it left MRM)
         gets it as revisions to apply to the same Flow campaign."""
+        ticket.pop("from_mrm", None)   # the user wrote: it runs even on pause
         if ticket["state"] in ("approved", "closed") or ticket.get("revision"):
             first = not ticket.get("revision")
             self.open_revision(ticket)
@@ -133,6 +134,7 @@ class Sofia:
                 return self.say("Приняла правки. Передам, как только закончится текущий шаг.", ticket)
             return self.say("Приняла правки — внесу их в ту же кампанию%s и пришлю ссылку с кнопкой "
                             "«Одобрить»." % (": " + ticket["link"] if ticket.get("link") else ""), ticket)
+        ticket.pop("from_mrm", None)
         ticket.setdefault("inbox", []).append(feedback)
         if ticket["id"] in self.procs:
             self.say("Приняла. Передам, как только закончится текущий шаг.", ticket)
@@ -208,10 +210,19 @@ class Sofia:
         if cmd == "/pause":
             self.state["paused"] = True
             self.state["paused_by"] = "user"
-            return self.say("Пауза: новые тикеты не беру. Текущие сессии и правки продолжаются.", ticket)
+            running = [k for k in self.running_builds() if k in self.state["tickets"]]
+            self.state["pause_waiting"] = running
+            return self.say(("Пауза ⏸ Новые проекты не начинаю. " + (
+                "Доделываю начатое (%d): %s — скажу, когда закончу. " % (
+                    len(running), ", ".join(self.state["tickets"][k]["title"] for k in running
+                                           if k in self.state["tickets"]))
+                if running else "Сейчас ничего не собирается. ") +
+                "Ваши правки в темах тикетов выполняю. MRM проверяю, новые тикеты и Rework Needed жду до "
+                "/ready."), ticket)
         if cmd in ("/resume", "/ready"):
             self.state["paused"] = False
             self.state["paused_by"] = None
+            self.state.pop("pause_waiting", None)
             back = [t for t in self.state["tickets"].values() if t.pop("limit_hit", None)]
             for t in back:   # stopped by the usage limit: go on from where each one stopped
                 if t["state"] != "failed" or t["id"] in self.procs:
@@ -427,8 +438,8 @@ class Sofia:
     # ---------- MRM poll ----------
 
     def maybe_poll(self):
-        if "poll" in self.procs or self.state["paused"]:
-            return
+        if "poll" in self.procs or (self.state["paused"] and self.state.get("paused_by") != "user"):
+            return   # the user's own pause is soft: MRM is still read, nothing new is started
         if time.time() - self.state.get("last_poll", 0) < self.cfg["poll_minutes"] * 60:
             return
         self.start_poll()
@@ -544,6 +555,7 @@ class Sofia:
                             "меня нет. Пришлите её сюда (и правки, если они не в брифе) — внесу правки "
                             "в ту же кампанию." % self.cfg["mrm_rework_status"], t)
         self.open_revision(t)
+        t["from_mrm"] = True   # Sofia's own pick, not the user's words: waits while paused
         t.setdefault("inbox", []).append(runner.rework_prompt(t, self.cfg, fresh_session=False))
         self.ensure_topic(t)
         self.say("Тикет вернулся в %s 🔁\nОткрываю бриф заново, ищу в нём правки и вношу их в ту же "
@@ -606,10 +618,15 @@ class Sofia:
         return [k for k in self.procs if k != "poll" and not k.startswith("handin:")]
 
     def schedule(self):
+        waiting = self.state.get("pause_waiting")
+        if waiting and self.state["paused"] and not any(k in self.procs for k in waiting):
+            self.state.pop("pause_waiting")
+            self.say("Начатое доделала ✅ Стою на паузе — новые проекты не начинаю. Продолжить: /ready")
         free = self.cfg["max_parallel"] - len(self.running_builds())
         tickets = self.state["tickets"].values()
         with_feedback = [t for t in tickets
-                         if t.get("inbox") and t["id"] not in self.procs and t["state"] in IDLE_STATES]
+                         if t.get("inbox") and t["id"] not in self.procs and t["state"] in IDLE_STATES
+                         and not (self.state["paused"] and t.get("from_mrm"))]
         for t in sorted(with_feedback, key=self.order):
             if free <= 0:
                 return
@@ -652,6 +669,7 @@ class Sofia:
                 self.say("Взяла в работу: %s\nПриоритет: %s · срок: %s" % (
                     t["title"], t.get("priority") or "—", t.get("due_date") or "—"), t)
         t["inbox"] = []
+        t.pop("from_mrm", None)
         t.pop("restart", None)
         t.pop("wait_told", None)
         t["runs"] = t.get("runs", 0) + 1
@@ -827,7 +845,8 @@ class Sofia:
         if status == "unfinished":
             # the session stopped mid-work (no status line, no link): continue it, do not leave the
             # user looking at "waiting for the publisher…" (Cars.com 2026-11-21)
-            if t.get("nudges", 0) < MAX_NUDGES and not self.state.get("paused"):
+            if t.get("nudges", 0) < MAX_NUDGES and (not self.state.get("paused")
+                                                     or self.state.get("paused_by") == "user"):
                 t["nudges"] = t.get("nudges", 0) + 1
                 log("unfinished", t["title"], "-> continue", t["nudges"])
                 self.start_run(t, "", nudge=True)

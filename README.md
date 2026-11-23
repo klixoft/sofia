@@ -52,6 +52,9 @@ claude plugin install sofia@sofia-marketplace
 
 Команды боту: `/status`, `/list`, `/restart`, `/pause`, `/ready` (`/resume`), `/poll`, `/model`.
 
+`/pause` — мягкая пауза: начатые проекты София доделывает (и пишет, когда закончит), ваши правки
+выполняет, MRM проверяет, но новые тикеты и Rework Needed не начинает до `/ready`.
+
 **Модель координатора — `/model`.** Кнопки Fable · Opus · Sonnet · «Как в Claude Code» (модель из
 `~/.claude/settings.json`); `/model opus` — сразу. Выбор хранится в `~/.sofia/config.json` (`build_model`) и
 действует со следующего запуска: новые тикеты и следующие правки. Агенты внутри сборки (исследователь, сборщики,
