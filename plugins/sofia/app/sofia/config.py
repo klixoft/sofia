@@ -8,6 +8,7 @@ DEFAULTS = {
     "chat_id": None,                 # the Telegram group Sofia writes to
     "allowed_user_ids": [],          # only these people can command Sofia
     "workspace": "~/Documents/Automotivebanner",
+    "mode": "auto",                  # auto = Sofia starts new tickets herself; manual = only those you pick
     "max_parallel": 4,               # projects built at the same time
     "poll_minutes": 60,              # how often MRM is checked
     "mrm_server": "claude_ai_MRM",   # the MRM connector's name inside Claude Code

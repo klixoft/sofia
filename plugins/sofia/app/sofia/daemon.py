@@ -203,6 +203,10 @@ class Sofia:
         return "\n".join(parts).strip() or None
 
     def on_command(self, cmd, ticket=None, args=""):
+        if cmd == "/mode":
+            return self.on_mode(args, ticket)
+        if cmd in ("/auto", "/manual"):
+            return self.set_mode(cmd[1:], ticket)
         if cmd == "/model":
             return self.on_model(args, ticket)
         if cmd == "/status":
@@ -259,7 +263,53 @@ class Sofia:
         return self.say("Команды: /status — что в работе, /list — что не запущено, /restart — запустить "
                         "взятый тикет с нуля (в его теме или из списка), /pause — не брать новые, "
                         "/ready (или /resume) — продолжить после паузы или лимита, /poll — проверить MRM сейчас, "
-                        "/model — модель координатора.", ticket)
+                        "/model — модель координатора, /mode — автоматический или ручной режим.", ticket)
+
+    # ---------- auto / manual ----------
+
+    def manual(self):
+        return self.cfg.get("mode") == "manual"
+
+    def mode_label(self, mode=None):
+        return {"manual": "✋ ручной", "auto": "🤖 автоматический"}[mode or self.cfg.get("mode") or "auto"]
+
+    def on_mode(self, args, ticket=None):
+        """/mode — auto: Sofia starts new tickets and Rework Needed herself; manual: only what you pick."""
+        arg = args.strip().lower()
+        if arg in ("auto", "manual", "авто", "ручной"):
+            return self.set_mode({"авто": "auto", "ручной": "manual"}.get(arg, arg), ticket)
+        cur = self.cfg.get("mode") or "auto"
+        return self.say("Режим сейчас: %s.\n🤖 Автоматический — новые тикеты беру сама (proactive сразу, RFP "
+                        "с brief ready), правки по Rework Needed вношу сама.\n✋ Ручной — о новых тикетах и "
+                        "Rework Needed только сообщаю с кнопкой, запускаю то, что вы выберете. Ваши правки в "
+                        "темах выполняю в обоих режимах." % self.mode_label(),
+                        ticket, buttons=[(("✓ " if m == cur else "") + self.mode_label(m).capitalize(), "mo:" + m)
+                                         for m in ("auto", "manual")])
+
+    def set_mode(self, mode, ticket=None):
+        old = self.cfg.get("mode") or "auto"
+        self.cfg["mode"] = mode
+        config.save_config(self.cfg)
+        log("mode ->", mode)
+        tickets = self.state["tickets"].values()
+        if mode == "manual":
+            back = [t for t in tickets if t["state"] == "queued" and not t.get("restart")]
+            for t in back:   # waiting for a slot, not chosen by hand: back to the list
+                t["state"] = "backlog"
+                t["offered"] = True
+            note = (" Не начатые вернула в список (%d) — /list." % len(back)) if back else ""
+            return self.say("Режим: ✋ ручной. Новые тикеты и Rework Needed не запускаю сама — присылаю "
+                            "с кнопкой. Начатое доделываю.%s" % note, ticket)
+        taken = []
+        if old == "manual":
+            for t in tickets:   # offered while manual: now by the automatic rules
+                if t["state"] == "backlog" and t.pop("offered", None) and t.get("listed", True):
+                    t["state"] = "queued" if self.kind(t)[1] else "hold"
+                    if t["state"] == "queued":
+                        taken.append(t["title"])
+        return self.say("Режим: 🤖 автоматический. Новые тикеты беру сама: proactive сразу, RFP — с brief "
+                        "ready; Rework Needed — тоже сама.%s" % (
+                            ("\nБеру в работу: " + ", ".join(taken)) if taken else ""), ticket)
 
     def model_label(self, value=None, current=False):
         value = self.cfg.get("build_model") if current else value
@@ -332,6 +382,7 @@ class Sofia:
             if t and t["state"] in ("backlog", "hold"):
                 t["state"] = "queued"
                 t["restart"] = True   # chosen by hand: starts even on pause
+                t.pop("offered", None)
                 note = "В очереди: " + t["title"][:150]
             else:
                 note = "Уже взят"
@@ -342,6 +393,18 @@ class Sofia:
                 note = "С нуля: " + t["title"][:150]
             else:
                 note = "Этот тикет не в работе"
+        elif data.startswith("mo:"):
+            self.tg.clear_buttons(self.chat, msg.get("message_id"))
+            self.set_mode(data[3:])
+            note = "Режим: " + self.mode_label(data[3:])
+        elif data.startswith("rw:"):
+            t = self.state["tickets"].get(data[3:])
+            if t and t.pop("from_mrm", None):
+                self.tg.clear_buttons(self.chat, msg.get("message_id"))
+                note = "Вношу правки: " + t["title"][:150]
+                self.say("Запускаю правки из брифа.", t)
+            else:
+                note = "Уже в работе"
         elif data.startswith("md:"):
             value = None if data[3:] == "default" else data[3:]
             self.tg.clear_buttons(self.chat, msg.get("message_id"))
@@ -416,6 +479,7 @@ class Sofia:
             self.state.get("paused_by"), "остановилась после сбоя")
         lines = ["Пауза ⏸ (%s). Сама проекты не запускаю, выбранные вами — запускаю. Снять: /ready"
                  % why if self.state["paused"] else "Работаю ▶"]
+        lines.append("Режим: %s (/mode)" % self.mode_label())
         for key, label in (("running", "В работе"), ("rework", "Правки ждут запуска"),
                            ("question", "Жду вашего ответа"),
                            ("review", "На проверке у вас"), ("failed", "С ошибкой")):
@@ -502,11 +566,19 @@ class Sofia:
                     known.pop("closed_at", None)
                     self.say("Тикет снова в MRM на вас — вернула: %s" % known["title"], known)
                 if known["state"] == "hold" and self.kind(known)[1]:
-                    known["state"] = "queued"
-                    self.say("Бриф готов — беру в работу: %s" % known["title"])
+                    if self.manual():
+                        known["state"] = "backlog"
+                        known["offered"] = True
+                        self.say("Бриф готов: %s" % known["title"], buttons=self.take_buttons([known]))
+                    else:
+                        known["state"] = "queued"
+                        self.say("Бриф готов — беру в работу: %s" % known["title"])
                 continue
             record = dict(fields, id=tid, inbox=[], runs=0, first_seen=time.time())
             record["state"] = "backlog" if first else ("queued" if self.kind(record)[1] else "hold")
+            if self.manual() and not first:
+                record["state"] = "backlog"
+                record["offered"] = True
             self.state["tickets"][tid] = record
             fresh.append(record)
         closed = []
@@ -531,9 +603,14 @@ class Sofia:
             self.say("Закрыла у себя — в MRM их больше нет на вас (в MRM ничего не меняла):\n"
                      + "\n".join(t["title"] for t in closed), silent=True)
         if first and fresh:
-            self.say("В MRM уже есть %d тикетов %s. Какие взять в работу? Новые дальше беру сама: "
-                     "proactive сразу, RFP — когда у него появится brief ready."
-                     % (len(fresh), self.cfg["mrm_status"]), buttons=self.take_buttons(fresh, True))
+            self.say("В MRM уже есть %d тикетов %s. Какие взять в работу? %s"
+                     % (len(fresh), self.cfg["mrm_status"],
+                        "Режим ✋ ручной: новые тоже пришлю с кнопкой (/mode)." if self.manual() else
+                        "Новые дальше беру сама: proactive сразу, RFP — когда у него появится brief ready."),
+                     buttons=self.take_buttons(fresh, True))
+        offered = [t for t in fresh if t.get("offered")]
+        if offered:
+            self.say("Новые тикеты в MRM (режим ✋ ручной). Нажмите, чтобы взять:", buttons=self.take_buttons(offered))
         held = [t for t in fresh if t["state"] == "hold"]
         if held:
             self.say("Новые тикеты ждут brief ready:\n" + "\n".join(
@@ -558,6 +635,11 @@ class Sofia:
         t["from_mrm"] = True   # Sofia's own pick, not the user's words: waits while paused
         t.setdefault("inbox", []).append(runner.rework_prompt(t, self.cfg, fresh_session=False))
         self.ensure_topic(t)
+        if self.manual():
+            return self.say("Тикет вернулся в %s 🔁 (режим ✋ ручной). Нажмите — открою бриф заново, найду "
+                            "правки и внесу их в ту же кампанию%s. Или напишите правки сами в этой теме."
+                            % (self.cfg["mrm_rework_status"], ": " + t["link"] if t.get("link") else ""),
+                            t, buttons=[("🔁 Внести правки", "rw:" + t["id"])])
         self.say("Тикет вернулся в %s 🔁\nОткрываю бриф заново, ищу в нём правки и вношу их в ту же "
                  "кампанию%s. Пришлю ссылку с кнопкой «Одобрить». Если правки пришли отдельно — "
                  "напишите их или приложите PDF в этой теме."
@@ -602,6 +684,8 @@ class Sofia:
         lines = ["Не запущены (%d), %s. Нажмите, чтобы взять:" % (len(waiting), stamp)]
         if self.state["paused"]:
             lines.append("⏸ Пауза: сама новые тикеты не беру (/ready), выбранные кнопкой запускаю.")
+        elif self.manual():
+            lines.append("✋ Ручной режим: запускаю только выбранные кнопкой (/mode).")
         for t in waiting:
             lines.append("%s — %s · %s · срок %s" % (self.kind(t)[0], t["title"],
                                                     t.get("priority") or "—", t.get("due_date") or "—"))
@@ -626,7 +710,7 @@ class Sofia:
         tickets = self.state["tickets"].values()
         with_feedback = [t for t in tickets
                          if t.get("inbox") and t["id"] not in self.procs and t["state"] in IDLE_STATES
-                         and not (self.state["paused"] and t.get("from_mrm"))]
+                         and not ((self.state["paused"] or self.manual()) and t.get("from_mrm"))]
         for t in sorted(with_feedback, key=self.order):
             if free <= 0:
                 return
@@ -636,7 +720,7 @@ class Sofia:
         for t in [t for t in queued if t.get("restart")] + [t for t in queued if not t.get("restart")]:
             if free <= 0:
                 return self.announce_waiting()
-            if self.state["paused"] and not t.get("restart"):
+            if (self.state["paused"] or self.manual()) and not t.get("restart"):
                 continue
             self.start_run(t, None)
             free -= 1

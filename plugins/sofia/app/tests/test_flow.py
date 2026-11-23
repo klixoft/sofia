@@ -543,6 +543,55 @@ class SoftPauseTest(FlowTest):
     test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
 
 
+class ModeTest(FlowTest):
+    def test_manual_mode_offers_and_auto_takes(self):
+        tickets = self.sofia.state["tickets"]
+        self.spin(lambda: len(tickets) == 2)
+        self.fake.push(message={"message_id": 800, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/mode"})
+        self.sofia.tick(tg_timeout=0)
+        ask = self.fake.sent()[-1]
+        self.assertIn("Режим сейчас: 🤖 автоматический", ask["text"])
+        self.fake.push(callback_query={"id": "m1", "from": {"id": USER}, "data": "mo:manual", "message": {"message_id": 5}})
+        self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.sofia.cfg["mode"], "manual")
+        from sofia import config
+        self.assertEqual(config.load_config()["mode"], "manual")              # survives a restart
+        # a new proactive ticket is offered, not started
+        self.set_tickets([{"ticket_id": "t-pro", "title": "Pro Brand", "reason": "proactive"}])
+        self.sofia.state["last_poll"] = 0
+        self.spin(lambda: "t-pro" in tickets)
+        for _ in range(5):
+            self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.state("t-pro"), "backlog")
+        offer = [m for m in self.fake.sent() if "режим ✋ ручной" in m["text"]][-1]
+        self.assertEqual(offer["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "take:t-pro")
+        self.assertIn("Режим: ✋ ручной", self.sofia.status_text())
+        # the user picks it: it starts
+        self.fake.push(callback_query={"id": "m2", "from": {"id": USER}, "data": "take:t-pro", "message": {"message_id": 6}})
+        self.spin(lambda: self.state("t-pro") == "review")
+        # Rework Needed is offered with a button, started only on the click
+        tickets["t-pro"]["state"] = "approved"
+        self.set_tickets([{"ticket_id": "t-pro", "title": "Pro Brand", "mrm_status": "Rework Needed"}])
+        self.sofia.state["last_poll"] = 0
+        self.spin(lambda: tickets["t-pro"].get("in_rework"))
+        for _ in range(5):
+            self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.state("t-pro"), "rework")
+        rw = [m for m in self.fake.sent() if "Rework Needed 🔁" in m["text"]][-1]
+        self.assertEqual(rw["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "rw:t-pro")
+        self.fake.push(callback_query={"id": "m3", "from": {"id": USER}, "data": "rw:t-pro", "message": {"message_id": 7}})
+        self.spin(lambda: self.state("t-pro") == "review")
+        # back to auto: a ticket offered while manual is taken by the rules
+        self.set_tickets([{"ticket_id": "t-pro2", "title": "Pro Two", "reason": "proactive"}])
+        self.sofia.state["last_poll"] = 0
+        self.spin(lambda: "t-pro2" in tickets)
+        self.fake.push(message={"message_id": 801, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/auto"})
+        self.spin(lambda: self.state("t-pro2") == "review")
+        self.assertTrue(any("Беру в работу: Pro Two" in m["text"] for m in self.fake.sent()))
+
+    test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
+
+
 class HeartbeatTest(FlowTest):
     def test_progress_and_stall(self):
         cc = os.path.join(self.tmp, "cc")
