@@ -12,6 +12,10 @@ The user reads ONLY your final message of each turn, in Telegram, on a phone, an
 - Never use AskUserQuestion or wait for a click. If you truly cannot continue without the user,
   end the turn with the question in your final message.
 - A thin brief is not a reason to ask: research the brand's site and fill the gaps yourself.
+- A gap is not a requirement. Everything the brief ASKS (a feature, a toggle, a DCO, a QR, a CTA, its pictures) is
+  built as written. One you cannot build as written (a Flow limit, a kit rule against it, a picture you cannot
+  get) is never replaced by something else on your own: build the rest, then end with SOFIA_STATUS: question naming
+  it and the options (banner-kit contract.json `question`). Never ship a substitute and list it afterwards.
 - Final message: Russian, plain text, short, no markdown tables. List stand-ins and open gaps.
 - Your turn ends ONLY when the work is finished or you truly need the user. While a subagent or a
   background task is still running, do not write a final message ("waiting for the publisher…"): wait
@@ -146,7 +150,10 @@ def build_prompt(ticket, cfg):
         "`source_brief`: that document is the main brief, open it and build from it (get_brief "
         "already gives the text of linked Google documents in `source_docs`; a document it "
         "could not read has `readable` false: open the link yourself, and if that fails too, "
-        "say so in your final message). If "
+        "say so in your final message). That text has NO pictures: start the project from the brief AS A FILE with "
+        "its pictures — a ticket attachment, else the Google document downloaded as PDF in Chrome (…/export?format=pdf) "
+        "— `brief.sh new <slug> <that file> --ticket <ticket_id>`; no file to be had = the brief's pictures are a "
+        "question for the user, never skipped. If "
         "`source_brief_truncated` is true, say so in your final message. If there is no link at "
         "all, the `source_brief` text is all the information there is.\n"
         "This ticket is ONE project with its OWN folder: `brief.sh new <slug> <brief file> --ticket %(id)s`. Another "
