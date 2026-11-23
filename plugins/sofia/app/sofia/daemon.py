@@ -536,10 +536,14 @@ class Sofia:
     def finish_poll(self, exit_code):
         out = config.path("runs", "poll.json")
         result = runner.read_result(out)
-        tickets = ((result or {}).get("structured_output") or {}).get("tickets")
-        if tickets is None:
+        answer = (result or {}).get("structured_output") or {}
+        tickets, me = answer.get("tickets"), answer.get("me")
+        if tickets is None or not me:
             why = (result or {}).get("result") or runner.tail(out + ".log") or "код %s" % exit_code
+            if tickets is not None:
+                why = "MRM не сказал, кто вы (whoami) — не могу отобрать ваши тикеты"
             return self.poll_problem(str(why)[:500])
+        tickets = [row for row in tickets if runner.mine(row, me)]
         self.state["poll_error"] = None
         first = not self.state["first_poll_done"]
         fresh, listed, rework = [], set(), set()

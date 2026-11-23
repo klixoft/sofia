@@ -602,20 +602,28 @@ class BoardsTest(FlowTest):
         tickets = self.sofia.state["tickets"]
         self.spin(lambda: len(tickets) == 2)
         poll = [c["args"] for c in self.claude_calls() if "--json-schema" in c["args"]][-1][1]
-        for want in ("space='Design Mockups', designer='me', status='Assigned'",
-                     "space='Design Mockups', designer='me', status='Rework Needed'",
-                     "space='Design Production', designer='me', status='Assigned'",
-                     "space='Design Production', designer='me', status='Sent but needs revision'"):
+        for want in ("space='Design Mockups', status='Assigned'",
+                     "space='Design Mockups', status='Rework Needed'",
+                     "space='Design Production', status='Assigned'",
+                     "space='Design Production', status='Sent but needs revision'", "__whoami"):
             self.assertIn(want, poll)
         # the same MRM ticket on the Production board: a new project, built from scratch
         rows = [{"ticket_id": "t-high", "title": "High Brand", "space": "Design Production",
-                 "mrm_status": "Assigned", "reason": "proactive"}]
+                 "mrm_status": "Assigned", "reason": "proactive",
+                 "designer_id": None, "assigned_to_id": "u-me"},              # no designer on the board: assigned to you
+                {"ticket_id": "t-else", "title": "Someone Else", "space": "Design Production",
+                 "mrm_status": "Assigned", "reason": "proactive",
+                 "designer_id": "u-other", "assigned_to_id": "u-me"},         # another designer's: not yours
+                {"ticket_id": "t-none", "title": "Nobody", "space": "Design Production",
+                 "mrm_status": "Assigned", "reason": "proactive",
+                 "designer_id": None, "assigned_to_id": "u-other"}]
         self.set_tickets(rows)
         self.sofia.state["last_poll"] = 0
         key = "t-high@Design Production"
         self.spin(lambda: key in tickets and self.state(key) == "review")
         prod = tickets[key]
         self.assertEqual(prod["title"], "High Brand · Production")
+        self.assertFalse(any(k.startswith(("t-else", "t-none")) for k in tickets))
         self.assertEqual(self.state("t-high"), "backlog")              # the mockup record is untouched
         build = [c["args"] for c in self.claude_calls() if "--json-schema" not in c["args"]][-1]
         self.assertIn("(ticket_id t-high,", build[1])

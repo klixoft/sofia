@@ -37,9 +37,11 @@ POLL_SCHEMA = {
             "ticket_id": {"type": "string"}, "title": {"type": "string"},
             "priority": {"type": "string"}, "due_date": {"type": ["string", "null"]},
             "reason": {"type": ["string", "null"]}, "am_brief_ready": {"type": "boolean"},
-            "mrm_status": {"type": "string"}, "space": {"type": "string"}},
-        "required": ["ticket_id", "title"]}}},
-    "required": ["tickets"],
+            "mrm_status": {"type": "string"}, "space": {"type": "string"},
+            "assigned_to_id": {"type": ["string", "null"]}, "designer_id": {"type": ["string", "null"]}},
+        "required": ["ticket_id", "title", "assigned_to_id", "designer_id"]}},
+        "me": {"type": "string"}},
+    "required": ["tickets", "me"],
 }
 
 
@@ -47,15 +49,26 @@ def poll_prompt(cfg):
     calls = []
     for b in boards(cfg):
         for status in (b["new"], b["rework"]):
-            calls.append("space='%s', designer='me', status='%s', limit=100" % (b["space"], status))
+            calls.append("space='%s', status='%s', limit=100" % (b["space"], status))
     return (
-        "Call the tool mcp__%(server)s__list_tickets (load it with ToolSearch if it is deferred) "
-        "%(n)d times, once with each of these:\n%(calls)s\n"
-        "Return every ticket of every answer (ticket_id, title, priority, due_date, reason, "
-        "am_brief_ready) exactly as the tool gives them, nothing invented, with `space` and "
-        "`mrm_status` = the space and status of the call that listed it. A ticket listed by two "
-        "calls is returned twice, once per call. Call no other tools and change nothing."
+        "1. Call mcp__%(server)s__whoami (load the tools with ToolSearch if they are deferred) and "
+        "return your own user id in `me`.\n"
+        "2. Call mcp__%(server)s__list_tickets %(n)d times, once with each of these (no `designer` "
+        "argument):\n%(calls)s\n"
+        "Return every ticket of every answer exactly as the tool gives it, nothing invented and "
+        "nothing filtered out: ticket_id, title, priority, due_date, reason, am_brief_ready, "
+        "`assigned_to_id` (the ticket's own field), `designer_id` (the user_id of the row's "
+        "`space.designer`, null when that is null), and `space` and `mrm_status` = the space and "
+        "status of the call that listed it. A ticket listed by two calls is returned twice. Call no "
+        "other tools and change nothing."
         % {"server": cfg["mrm_server"], "n": len(calls), "calls": "\n".join("- " + c for c in calls)})
+
+
+def mine(row, me):
+    """A ticket is the user's on a board when he is its designer there, or when the board has no
+    designer for it and the ticket itself is assigned to him (Design Production cards, 2026-11-23)."""
+    designer = row.get("designer_id")
+    return designer == me if designer else row.get("assigned_to_id") == me
 
 
 # Put before the user's words when a delivered ticket gets revisions in Telegram.
@@ -242,7 +255,8 @@ def poll_cmd(cfg):
            "--json-schema", json.dumps(POLL_SCHEMA),
            "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
            "--no-session-persistence",
-           "--allowedTools", "mcp__%s__list_tickets" % cfg["mrm_server"]]
+           "--allowedTools", "mcp__%s__list_tickets" % cfg["mrm_server"],
+           "mcp__%s__whoami" % cfg["mrm_server"]]
     if cfg.get("poll_model"):
         cmd += ["--model", cfg["poll_model"]]
     return cmd + list(cfg.get("extra_poll_args") or [])

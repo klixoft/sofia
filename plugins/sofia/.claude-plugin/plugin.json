@@ -1,6 +1,6 @@
 {
   "name": "sofia",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "description": "Sofia: an unattended dispatcher for banner projects. Polls MRM for the tickets assigned to you, starts one background Claude Code session per ticket with /banner-kit:banner-brief, posts the Flow link to a Telegram topic, and feeds your replies back into the same session.",
   "author": {
     "name": "Pavel Poloskov"

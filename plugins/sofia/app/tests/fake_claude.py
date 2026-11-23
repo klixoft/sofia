@@ -11,8 +11,11 @@ if "add_demo_link" in prompt:
         "link_added": True, "status_set": ok, "detail": "" if ok else "checklist: add GIFs first"}}))
 elif "--json-schema" in args:
     tickets = json.load(open(os.environ["FAKE_TICKETS"]))
+    for row in tickets:   # rows of the tests are the user's own unless they say otherwise
+        if "designer_id" not in row and "assigned_to_id" not in row:
+            row["designer_id"] = "u-me"
     print(json.dumps({"type": "result", "is_error": False, "result": "ok",
-                      "structured_output": {"tickets": tickets}}))
+                      "structured_output": {"tickets": tickets, "me": "u-me"}}))
 elif "LIMITED" in prompt and not os.path.exists(os.environ["FAKE_CLAUDE_LOG"] + ".limit-lifted"):
     print(json.dumps({"type": "result", "is_error": True,
                       "result": "You've hit your weekly limit · resets Nov 23 at 10pm"}))

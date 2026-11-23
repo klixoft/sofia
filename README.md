@@ -36,6 +36,7 @@ claude plugin install sofia@sofia-marketplace
   `config.json`):
   - `Design Mockups`: `Assigned` — собрать, `Rework Needed` — правки, одобрение → `Waiting Review`;
   - `Design Production`: `Assigned` — собрать, `Sent but needs revision` — правки, одобрение → `Ready`.
+  Тикет ваш, если вы его дизайнер на доске, или если дизайнера на доске нет, а тикет назначен на вас.
   Тот же тикет в Production — отдельный проект со своей темой («… · Production»). Если у тикета уже есть
   демо-ссылка Flow и клиент не просит новую — обновляется эта кампания; иначе — новая с нуля.
 - В самый первый раз ничего не запускает, а присылает список с кнопками «Взять».
