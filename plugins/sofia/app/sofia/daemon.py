@@ -1,5 +1,6 @@
 """Sofia's main loop: MRM poll -> queue -> build sessions -> Telegram -> feedback -> approval."""
 import os
+import re
 import signal
 import time
 import traceback
@@ -23,6 +24,21 @@ NUDGE = ("Sofia (automatic, not the user): your last turn ended WITHOUT the SOFI
          "the subagents' results), finish what is left yourself, and end with the full final message, "
          "the SOFIA_STATUS line and the campaign's PREVIEW link in SOFIA_LINK. Do not end the turn while "
          "a subagent is still running.")
+
+
+# the coordinator's model (the session `claude -p /banner-kit:banner-brief` runs in; its agents keep the models their
+# own definitions name). Aliases follow the latest model of each family; None = Claude Code's own default.
+MODELS = (("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), (None, "Как в Claude Code"))
+
+
+def claude_default_model():
+    """the model Claude Code starts with when none is given (its settings.json), for the /model message"""
+    import json
+    try:
+        with open(os.path.expanduser("~/.claude/settings.json"), encoding="utf-8") as f:
+            return json.load(f).get("model") or "стандартная"
+    except (OSError, ValueError):
+        return "стандартная"
 
 
 def log(*parts):
@@ -99,11 +115,12 @@ class Sofia:
             return self.say("Этот тикет у меня закрыт: в MRM его больше нет на вас. Если он вернётся "
                             "в MRM, я продолжу.", ticket)
         if text.startswith("/"):
-            return self.on_command(text.split()[0].split("@")[0].lower(), ticket)
+            words = text.split()
+            return self.on_command(words[0].split("@")[0].lower(), ticket, " ".join(words[1:]))
         if not ticket:
             if text or msg.get("voice"):
                 self.say("Напишите правки в теме нужного тикета. Команды: /status /list /restart "
-                         "/pause /ready /poll")
+                         "/pause /ready /poll /model")
             return
         feedback = self.message_to_text(msg, text, ticket)
         if not feedback:
@@ -150,7 +167,9 @@ class Sofia:
             self.say("Не смогла получить вложение (%s)." % e, ticket)
         return "\n".join(parts).strip() or None
 
-    def on_command(self, cmd, ticket=None):
+    def on_command(self, cmd, ticket=None, args=""):
+        if cmd == "/model":
+            return self.on_model(args, ticket)
         if cmd == "/status":
             return self.say(self.status_text(), ticket)
         if cmd == "/pause":
@@ -195,7 +214,39 @@ class Sofia:
                             buttons=[("🔄 " + t["title"][:55], "rs:" + t["id"]) for t in taken[:90]])
         return self.say("Команды: /status — что в работе, /list — что не запущено, /restart — запустить "
                         "взятый тикет с нуля (в его теме или из списка), /pause — не брать новые, "
-                        "/ready (или /resume) — продолжить после паузы или лимита, /poll — проверить MRM сейчас.", ticket)
+                        "/ready (или /resume) — продолжить после паузы или лимита, /poll — проверить MRM сейчас, "
+                        "/model — модель координатора.", ticket)
+
+    def model_label(self, value=None, current=False):
+        value = self.cfg.get("build_model") if current else value
+        name = dict(MODELS).get(value, value)
+        return "%s (%s)" % (name, claude_default_model()) if value is None else name
+
+    def model_buttons(self):
+        cur = self.cfg.get("build_model")
+        return [(("✓ " if v == cur else "") + self.model_label(v), "md:" + (v or "default")) for v, _ in MODELS]
+
+    def on_model(self, args, ticket=None):
+        """/model — the coordinator's model for the next builds and feedback rounds; /model opus sets it at once"""
+        arg = args.strip().lower()
+        if arg:
+            known = {v or "default": v for v, _ in MODELS}
+            if arg not in known and not arg.startswith("claude-"):
+                return self.say("Не знаю модель «%s». Выберите:" % args.strip(), ticket, buttons=self.model_buttons())
+            return self.set_model(known.get(arg, arg), ticket)
+        return self.say("Модель координатора сейчас: %s.\nАгенты внутри сборки (исследователь, сборщики, "
+                        "арт-директор, QA, публикатор) работают на своих моделях. Выберите:"
+                        % self.model_label(current=True), ticket, buttons=self.model_buttons())
+
+    def set_model(self, value, ticket=None):
+        self.cfg["build_model"] = value
+        config.save_config(self.cfg)
+        log("build model ->", value)
+        running = len(self.running_builds())
+        return self.say("Координатор теперь: %s. Действует со следующего запуска — новые тикеты и следующие "
+                        "правки%s." % (self.model_label(current=True),
+                                       "; идущие сейчас сессии (%d) доделают текущий шаг на прежней" % running
+                                       if running else ""), ticket)
 
     def restart(self, t):
         """Throw away the ticket's session and build it again from the brief, as if never taken."""
@@ -247,6 +298,11 @@ class Sofia:
                 note = "С нуля: " + t["title"][:150]
             else:
                 note = "Этот тикет не в работе"
+        elif data.startswith("md:"):
+            value = None if data[3:] == "default" else data[3:]
+            self.tg.clear_buttons(self.chat, msg.get("message_id"))
+            self.set_model(value)
+            note = "Модель: " + self.model_label(value)
         elif data.startswith("ap:"):
             t = self.state["tickets"].get(data[3:])
             if t:
@@ -321,6 +377,7 @@ class Sofia:
             len(groups.get("hold", [])), len(groups.get("approved", []))))
         if self.state.get("last_poll"):
             lines.append("MRM проверен: " + time.strftime("%H:%M", time.localtime(self.state["last_poll"])))
+        lines.append("Модель координатора: %s (/model)" % self.model_label(current=True))
         return "\n".join(lines)
 
     # ---------- MRM poll ----------
@@ -537,9 +594,15 @@ class Sofia:
         self.state["paused"] = True
         self.state["paused_by"] = by
         if limit:
+            # «You've hit your Fable limit … Switch to another model»: the limit of ONE model — another one goes on
+            # at once (the user 2026-11-23: the coordinator's model is picked in Telegram, /model)
+            one = re.search(r"hit your (fable|opus|sonnet|haiku|mythos)\b[^·.]{0,12}limit", why or "", re.I)   # not «weekly»
             self.say("⛔ Лимит Claude исчерпан: %s\nДругие проекты не запускаю. Обновите лимиты (или "
                      "войдите в другой аккаунт: claude auth login) и отправьте /ready — продолжу "
-                     "остановленное и очередь." % why)
+                     "остановленное и очередь." % why
+                     + ("\nЭто лимит одной модели (%s): выберите другую для координатора и отправьте /ready."
+                        % one.group(1) if one else ""),
+                     buttons=self.model_buttons() if one else None)
         else:
             self.say("Останавливаю очередь: %s\nИсправьте и отправьте /ready." % why)
 

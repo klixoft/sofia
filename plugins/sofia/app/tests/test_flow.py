@@ -191,6 +191,57 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(t["thread_id"], topic)
         self.assertTrue(any("Запускаю с нуля" in m["text"] for m in self.fake.sent()))
 
+    def test_model_is_picked_in_telegram(self):
+        """/model: buttons → the coordinator's model, saved in config.json, passed to the next build as --model"""
+        from sofia import config
+        self.set_tickets([{"ticket_id": "m", "title": "Model Brand"}])
+        self.spin(lambda: "m" in self.sofia.state["tickets"])
+        self.fake.push(message={"message_id": 800, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/model"})
+        self.sofia.tick(tg_timeout=0)
+        offer = self.fake.sent()[-1]
+        datas = [r[0]["callback_data"] for r in offer["reply_markup"]["inline_keyboard"]]
+        self.assertEqual(datas, ["md:fable", "md:opus", "md:sonnet", "md:default"])
+        self.assertIn("Модель координатора сейчас: Как в Claude Code", offer["text"])
+        # a stranger cannot change it
+        self.fake.push(callback_query={"id": "c0", "from": {"id": 999}, "data": "md:sonnet", "message": {"message_id": 1}})
+        self.sofia.tick(tg_timeout=0)
+        self.assertIsNone(self.sofia.cfg["build_model"])
+        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "md:opus", "message": {"message_id": 1}})
+        self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.sofia.cfg["build_model"], "opus")
+        self.assertEqual(config.load_config()["build_model"], "opus")          # survives a restart
+        self.assertIn("Координатор теперь: Opus", self.fake.sent()[-1]["text"])
+        self.fake.push(callback_query={"id": "c2", "from": {"id": USER}, "data": "take:m", "message": {"message_id": 1}})
+        self.spin(lambda: self.state("m") == "review")
+        build = [c["args"] for c in self.claude_calls() if "--json-schema" not in c["args"]][0]
+        self.assertEqual(build[build.index("--model") + 1], "opus")
+        # /model sonnet sets it at once; /status names it; "default" drops the flag
+        self.fake.push(message={"message_id": 801, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/model sonnet"})
+        self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.sofia.cfg["build_model"], "sonnet")
+        self.fake.push(message={"message_id": 802, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/status"})
+        self.sofia.tick(tg_timeout=0)
+        self.assertIn("Модель координатора: Sonnet", self.fake.sent()[-1]["text"])
+        self.fake.push(message={"message_id": 803, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/model gpt"})
+        self.sofia.tick(tg_timeout=0)
+        self.assertIn("Не знаю модель", self.fake.sent()[-1]["text"])
+        self.assertEqual(self.sofia.cfg["build_model"], "sonnet")
+        self.fake.push(callback_query={"id": "c3", "from": {"id": USER}, "data": "md:default", "message": {"message_id": 2}})
+        self.sofia.tick(tg_timeout=0)
+        self.assertIsNone(self.sofia.cfg["build_model"])
+        self.assertNotIn("build_model", json.load(open(config.path("config.json"))))
+
+    def test_a_one_model_limit_offers_the_other_models(self):
+        self.sofia.trip("You've hit your Fable limit · resets Nov 24 at 11pm. Switch to another model", limit=True)
+        msg = self.fake.sent()[-1]
+        self.assertIn("лимит одной модели (Fable)", msg["text"])
+        self.assertEqual(msg["reply_markup"]["inline_keyboard"][1][0]["callback_data"], "md:opus")
+        self.sofia.state["paused"] = False
+        self.sofia.trip("You've hit your weekly limit · resets Nov 23 at 10pm", limit=True)
+        msg = self.fake.sent()[-1]
+        self.assertNotIn("лимит одной модели", msg["text"])
+        self.assertNotIn("reply_markup", msg)
+
     def test_ticket_taken_by_button_starts_on_pause(self):
         self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
         self.sofia.state["paused"], self.sofia.state["paused_by"] = True, "user"
