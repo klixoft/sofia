@@ -57,6 +57,46 @@ REVISION_NOTE = (
     "changed, what you could not, and the SAME preview link.")
 
 
+def project_slug(ticket, cfg):
+    """The ticket's OWN project folder in the workspace (2026-11-23: two MRM tickets titled «McDonalds - Equativ - Nov 2026»
+    were built in ONE folder and mixed): flow-components/<slug>-brief/ticket.txt holds its id (banner-kit `brief.sh new
+    --ticket`), else the one folder whose flow-campaign.json holds the ticket's campaign (its link). None = not found."""
+    fc = os.path.join(cfg.get("workspace") or "", "flow-components")
+    try:
+        names = [n for n in os.listdir(fc) if n.endswith("-brief")]
+    except OSError:
+        return None
+    for n in names:
+        try:
+            with open(os.path.join(fc, n, "ticket.txt")) as fh:
+                if fh.read().strip() == ticket.get("id"):
+                    return n[:-6]
+        except OSError:
+            pass
+    m = re.search(r"/campaign/([0-9a-f-]{36})", ticket.get("link") or "")
+    if not m:
+        return None
+    hits = []
+    for n in names:
+        try:
+            with open(os.path.join(fc, n, "flow-campaign.json")) as fh:
+                if m.group(1) in (json.load(fh).get("campaigns") or []):
+                    hits.append(n[:-6])
+        except (OSError, ValueError, AttributeError):
+            pass
+    return hits[0] if len(hits) == 1 else None
+
+
+def project_note(ticket, cfg):
+    slug = project_slug(ticket, cfg)
+    if slug:
+        return ("Project folder: flow-components/%s-brief (slug %s) is THIS ticket's own; work only in it. Another "
+                "folder of the brand belongs to another ticket: never read, build or publish from it.\n" % (slug, slug))
+    return ("Project folder: find THIS ticket's own one — flow-components/*-brief/ticket.txt = %s, or the one whose "
+            "flow-campaign.json holds the campaign above. Another folder of the brand belongs to another ticket: never "
+            "read, build or publish from it.\n" % ticket.get("id"))
+
+
 def revision_note(ticket):
     return REVISION_NOTE % {"link": (" (" + ticket["link"] + ")") if ticket.get("link") else ""}
 
@@ -78,9 +118,11 @@ def rework_prompt(ticket, cfg, fresh_session):
         "from scratch.\n"
         "3. If you find no revisions in the brief, change nothing and say so (SOFIA_STATUS: "
         "question).\n"
+        "%(project)s"
         "End with the list of revisions done, those you could not do, and the SAME preview link."
         % {"title": ticket["title"], "id": ticket["id"], "server": cfg["mrm_server"],
            "status": cfg["mrm_rework_status"],
+           "project": project_note(ticket, cfg),
            "link": (" " + ticket["link"]) if ticket.get("link") else ""})
     if fresh_session:
         text = ("/banner-kit:banner-brief Revisions for an existing project (this is not a new "
@@ -107,6 +149,10 @@ def build_prompt(ticket, cfg):
         "say so in your final message). If "
         "`source_brief_truncated` is true, say so in your final message. If there is no link at "
         "all, the `source_brief` text is all the information there is.\n"
+        "This ticket is ONE project with its OWN folder: `brief.sh new <slug> <brief file> --ticket %(id)s`. Another "
+        "MRM ticket of the same brand, even with the SAME title, is ANOTHER project: when the brand's slug is taken, add "
+        "this project's own word from its brief (`mcdonalds-equativ-nov-2026-pm-snack`); never build in another "
+        "ticket's folder, never push into its campaign.\n"
         "Build the campaign and put it into Flow."
         % {"title": ticket["title"], "id": ticket["id"], "server": cfg["mrm_server"],
            "priority": ticket.get("priority") or "-", "due": ticket.get("due_date") or "-"})
