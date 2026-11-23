@@ -672,16 +672,23 @@ class Sofia:
                           for t in tickets[:90]]
 
     def list_text(self):
-        """Tickets Sofia knows about but has not started, with their type and brief mark."""
-        waiting = [t for t in self.state["tickets"].values()
-                   if t["state"] in ("backlog", "hold") and t.get("listed", True)]
+        """Tickets Sofia knows about but has not started, with their type and brief mark, and the
+        tickets in Rework Needed (waiting for a click, or where their revisions are)."""
+        tickets = self.state["tickets"].values()
+        waiting = sorted([t for t in tickets if t["state"] in ("backlog", "hold") and t.get("listed", True)],
+                         key=self.order)
+        rework = sorted([t for t in tickets if t.get("in_rework") and t["state"] != "closed"], key=self.order)
+        rework_wait = [t for t in rework if t.get("from_mrm") and t["id"] not in self.procs]
         checked = self.state.get("last_poll_ok")
         stamp = "MRM проверен в " + time.strftime("%H:%M", time.localtime(checked)) if checked else \
             "MRM ещё не проверен"
-        if not waiting:
+        if not waiting and not rework:
             return "Нет тикетов, ожидающих запуска. " + stamp + ".", None
-        waiting.sort(key=self.order)
-        lines = ["Не запущены (%d), %s. Нажмите, чтобы взять:" % (len(waiting), stamp)]
+        lines = []
+        if waiting:
+            lines.append("Не запущены (%d), %s. Нажмите, чтобы взять:" % (len(waiting), stamp))
+        else:
+            lines.append("Новых тикетов нет, %s." % stamp)
         if self.state["paused"]:
             lines.append("⏸ Пауза: сама новые тикеты не беру (/ready), выбранные кнопкой запускаю.")
         elif self.manual():
@@ -689,7 +696,25 @@ class Sofia:
         for t in waiting:
             lines.append("%s — %s · %s · срок %s" % (self.kind(t)[0], t["title"],
                                                     t.get("priority") or "—", t.get("due_date") or "—"))
-        return "\n".join(lines), self.take_buttons(waiting)
+        if rework:
+            lines.append("")
+            lines.append("🔁 %s (%d):" % (self.cfg["mrm_rework_status"], len(rework)))
+            for t in rework:
+                lines.append("%s — %s · %s · срок %s" % (self.rework_label(t), t["title"],
+                                                        t.get("priority") or "—", t.get("due_date") or "—"))
+        buttons = self.take_buttons(waiting) + [("🔁 " + t["title"][:55], "rw:" + t["id"])
+                                                for t in rework_wait]
+        return "\n".join(lines), buttons or None
+
+    def rework_label(self, t):
+        if t["id"] in self.procs:
+            return "вношу правки"
+        if t.get("from_mrm"):
+            return "ждёт запуска — нажмите" if (self.manual() or self.state["paused"]) else "в очереди"
+        if t["state"] == "question" and not t.get("built"):
+            return "жду ссылку на кампанию"
+        return {"review": "правки на проверке у вас", "question": "жду вашего ответа",
+                "failed": "с ошибкой", "rework": "в очереди", "approved": "одобрено"}.get(t["state"], t["state"])
 
     # ---------- build sessions ----------
 

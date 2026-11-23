@@ -579,8 +579,13 @@ class ModeTest(FlowTest):
         self.assertEqual(self.state("t-pro"), "rework")
         rw = [m for m in self.fake.sent() if "Rework Needed 🔁" in m["text"]][-1]
         self.assertEqual(rw["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "rw:t-pro")
+        text, buttons = self.sofia.list_text()                  # /list shows it too, with the button
+        self.assertIn("🔁 Rework Needed (1):", text)
+        self.assertIn("ждёт запуска — нажмите — Pro Brand", text)
+        self.assertIn(("🔁 Pro Brand", "rw:t-pro"), buttons)
         self.fake.push(callback_query={"id": "m3", "from": {"id": USER}, "data": "rw:t-pro", "message": {"message_id": 7}})
         self.spin(lambda: self.state("t-pro") == "review")
+        self.assertIn("правки на проверке у вас — Pro Brand", self.sofia.list_text()[0])
         # back to auto: a ticket offered while manual is taken by the rules
         self.set_tickets([{"ticket_id": "t-pro2", "title": "Pro Two", "reason": "proactive"}])
         self.sofia.state["last_poll"] = 0
