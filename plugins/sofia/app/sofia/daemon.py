@@ -778,7 +778,9 @@ class Sofia:
         for t in [t for t in queued if t.get("restart")] + [t for t in queued if not t.get("restart")]:
             if free <= 0:
                 return self.announce_waiting()
-            if (self.state["paused"] or self.manual()) and not t.get("restart"):
+            # manual mode: a queued ticket is one you picked (the rest wait in the list), so it starts
+            # even when trip() took its hand-picked mark (Bud's 2026-11-24: /ready after the limit, stuck)
+            if self.state["paused"] and not t.get("restart"):
                 continue
             self.start_run(t, None)
             free -= 1

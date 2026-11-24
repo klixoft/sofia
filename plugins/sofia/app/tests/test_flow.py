@@ -544,6 +544,17 @@ class SoftPauseTest(FlowTest):
 
 
 class ModeTest(FlowTest):
+    def test_manual_mode_ready_after_the_limit_starts_the_stopped_ticket(self):
+        tickets = self.sofia.state["tickets"]
+        self.spin(lambda: len(tickets) == 2)
+        self.sofia.set_mode("manual")
+        t = tickets["t-high"]
+        t.update(state="failed", limit_hit=True, runs=1)          # stopped by the usage limit before it was built
+        self.sofia.trip("You've hit your weekly limit", limit=True)
+        self.fake.push(message={"message_id": 810, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/ready"})
+        self.spin(lambda: self.state("t-high") == "review")
+        self.assertEqual(self.state("t-low"), "backlog")            # the rest still waits for a click
+
     def test_manual_mode_offers_and_auto_takes(self):
         tickets = self.sofia.state["tickets"]
         self.spin(lambda: len(tickets) == 2)
