@@ -53,6 +53,9 @@ def pid_alive(pid):
         return False
 
 
+REWORK_FROM_MRM = "(The ticket came back from MRM with revisions.)"
+
+
 class Sofia:
     def __init__(self, cfg=None, state=None, tg=None):
         self.cfg = cfg or config.load_config()
@@ -409,7 +412,7 @@ class Sofia:
             if t and t.pop("from_mrm", None):
                 self.tg.clear_buttons(self.chat, msg.get("message_id"))
                 note = "Вношу правки: " + t["title"][:150]
-                self.say("Запускаю правки из брифа.", t)
+                self.say("Запускаю правки: комментарии клиента в showcase и бриф.", t)
             else:
                 note = "Уже в работе"
         elif data.startswith("md:"):
@@ -651,23 +654,20 @@ class Sofia:
             t["in_rework"] = True
             return
         t["in_rework"] = True
-        if t["id"] not in self.state["tickets"]:   # not built by Sofia: no campaign to edit yet
-            self.state["tickets"][t["id"]] = t
-            t["revision"] = True
-            self.ensure_topic(t)
-            return self.say("Тикет вернулся в %s, но собирала его не я — ссылки на кампанию во Flow у "
-                            "меня нет. Пришлите её сюда (и правки, если они не в брифе) — внесу правки "
-                            "в ту же кампанию." % config.board_of(self.cfg, t)["rework"], t)
+        if t["id"] not in self.state["tickets"]:   # not built by Sofia: the campaign is the showcase's
+            self.state["tickets"][t["id"]] = t      # demo link, found by the rework session itself
+            t["state"] = "rework"
         self.open_revision(t)
         t["from_mrm"] = True   # Sofia's own pick, not the user's words: waits while paused
-        t.setdefault("inbox", []).append(runner.rework_prompt(t, self.cfg, fresh_session=False))
+        t.setdefault("inbox", []).append(runner.rework_prompt(t, self.cfg, fresh_session=False)
+                                         if t.get("built") else REWORK_FROM_MRM)
         self.ensure_topic(t)
         if self.manual():
-            return self.say("Тикет вернулся в %s 🔁 (режим ✋ ручной). Нажмите — открою бриф заново, найду "
-                            "правки и внесу их в ту же кампанию%s. Или напишите правки сами в этой теме."
+            return self.say("Тикет вернулся в %s 🔁 (режим ✋ ручной). Нажмите — посмотрю комментарии клиента в "
+                            "showcase и бриф, найду правки и внесу их в ту же кампанию%s. Или напишите правки сами в этой теме."
                             % (config.board_of(self.cfg, t)["rework"], ": " + t["link"] if t.get("link") else ""),
                             t, buttons=[("🔁 Внести правки", "rw:" + t["id"])])
-        self.say("Тикет вернулся в %s 🔁\nОткрываю бриф заново, ищу в нём правки и вношу их в ту же "
+        self.say("Тикет вернулся в %s 🔁\nСмотрю комментарии клиента в showcase и бриф, вношу правки в ту же "
                  "кампанию%s. Пришлю ссылку с кнопкой «Одобрить». Если правки пришли отдельно — "
                  "напишите их или приложите PDF в этой теме."
                  % (config.board_of(self.cfg, t)["rework"], ": " + t["link"] if t.get("link") else ""), t)
@@ -797,7 +797,7 @@ class Sofia:
             t["session_id"] = str(uuid.uuid4())
             prompt = runner.rework_prompt(t, self.cfg, fresh_session=True)
             self.ensure_topic(t)
-            if feedback:
+            if feedback and feedback.strip() != REWORK_FROM_MRM and not feedback.startswith("MRM ticket "):
                 prompt += "\n\n" + feedback
         else:
             t["session_id"] = str(uuid.uuid4())

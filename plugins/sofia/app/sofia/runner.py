@@ -76,11 +76,15 @@ def mine(row, me):
 
 
 # Put before the user's words when a delivered ticket gets revisions in Telegram.
+SOFIA_BIN = os.path.expanduser("~/.sofia/app/bin/sofia")   # `sofia showcase <slug>`
+
 REVISION_NOTE = (
     "REVISIONS to the campaign you already delivered for this ticket%(link)s. Apply them IN PLACE to "
     "that SAME Flow campaign (banner-kit:banner-flow-publisher, edits in place): never a new "
-    "campaign, never a rebuild from scratch, change only what the revisions ask. End with what you "
-    "changed, what you could not, and the SAME preview link.")
+    "campaign, never a rebuild from scratch, change only what the revisions ask. If the message only says that revisions came, they are in the "
+    "client's comments on the ticket's showcase (`" + SOFIA_BIN + " showcase <slug>`, the slug from "
+    "presentation_summary) and/or the brief. End with what you changed, what you could not, and the "
+    "SAME preview link.")
 
 
 def project_slug(ticket, cfg):
@@ -136,28 +140,42 @@ def revision_note(ticket):
 
 
 def rework_prompt(ticket, cfg, fresh_session):
-    """The ticket came back in MRM's Rework Needed: find the revisions in the brief and apply them."""
+    """The ticket came back with revisions (Rework Needed / Sent but needs revision): they are in
+    the client's comments on the showcase, in the brief, or both — check both, every time."""
     text = (
         "MRM ticket \"%(title)s\" (ticket_id %(id)s) is back in %(status)s: the client sent "
-        "revisions to the campaign that was already delivered.\n"
-        "1. Read the brief again from the MRM connector (mcp__%(server)s__get_brief and "
-        "mcp__%(server)s__ticket_attachments, load them with ToolSearch). The brief of an RFP is "
-        "the Google Drive document or PDF linked at the beginning or end of `source_brief` (and in "
-        "`source_links`): open that link AGAIN and download the CURRENT version, do not rely on an "
-        "older copy. The revisions are usually added as new pages or sections (Revision, Feedback, "
-        "R1 / R2, comments, a dated block). Find every one of them, compare with what is built, and "
-        "list them.\n"
-        "2. Apply only those revisions, IN PLACE, to the SAME Flow campaign%(link)s "
-        "(banner-kit:banner-flow-publisher, edits in place): never a new campaign, never a rebuild "
-        "from scratch.\n"
-        "3. If you find no revisions in the brief, change nothing and say so (SOFIA_STATUS: "
-        "question).\n"
+        "revisions to the campaign that was already delivered. They come in TWO places; check BOTH, "
+        "always (load the MRM tools with ToolSearch).\n"
+        "1. The client's COMMENTS on the showcase. mcp__%(server)s__presentation_summary gives the "
+        "showcase slug; the showcase is https://mrm.sofiapulse.com/p/<slug>. Run "
+        "`%(sofia)s showcase <slug> --since <time>` (Bash), where <time> is when the ticket last went "
+        "to %(status)s (mcp__%(server)s__get_ticket_history, the newest status_changed to it). It "
+        "prints the showcase's Flow demo link (`demo_url`) and, per unit (named as on the showcase, "
+        "with its flow_mockup_id), the client's latest reaction and the comments still to do. "
+        "Round \"this\" = the new revisions; \"earlier\" = the previous round, normally already "
+        "in the campaign — check it against the live campaign and redo only what is missing. A later "
+        "comment on the same unit overrides an earlier one. Approved units stay as they are. "
+        "mcp__%(server)s__get_ticket_comments shows the same comments as text.\n"
+        "2. The BRIEF. mcp__%(server)s__get_brief and mcp__%(server)s__ticket_attachments. The brief "
+        "of an RFP is the Google Drive document or PDF linked in `source_brief` / `source_links` "
+        "(get_brief already returns a Google Doc's current text in `source_docs`; a PDF: open the "
+        "link AGAIN and download the CURRENT version). Revisions there are new pages or sections "
+        "(Revision, Feedback, R1 / R2, a dated block).\n"
+        "List every revision from both places, unit by unit, and compare with what is built.\n"
+        "3. The campaign to edit is%(link)s the showcase's `demo_url` "
+        "(https://flow.sofiapulse.com/demo/...): the SAME Flow campaign. Find its local project "
+        "(the brief.sh project whose flow-campaign.json holds it) or, if none, work on the campaign "
+        "in Flow directly. Apply only the revisions, IN PLACE (banner-kit:banner-flow-publisher, "
+        "edits in place): never a new campaign, never a rebuild from scratch.\n"
+        "4. No revisions in either place: change nothing and say so (SOFIA_STATUS: question). No "
+        "showcase and no link anywhere: ask for the Flow link (SOFIA_STATUS: question).\n"
         "%(project)s"
-        "End with the list of revisions done, those you could not do, and the SAME preview link."
+        "End with the revisions done per unit, those you could not do, and the SAME demo link "
+        "(SOFIA_LINK)."
         % {"title": ticket["title"], "id": mrm_id(ticket), "server": cfg["mrm_server"],
-           "status": board_of(cfg, ticket)["rework"],
+           "status": board_of(cfg, ticket)["rework"], "sofia": SOFIA_BIN,
            "project": project_note(ticket, cfg),
-           "link": (" " + ticket["link"]) if ticket.get("link") else ""})
+           "link": (" " + ticket["link"] + " — the same as") if ticket.get("link") else ""})
     if fresh_session:
         text = ("/banner-kit:banner-brief Revisions for an existing project (this is not a new "
                 "build).\n" + text)
@@ -206,7 +224,9 @@ def stage_note(ticket, cfg):
         "\n\nThis is the %(space)s stage of the ticket (the final build, after the mockup).\n"
         "First look for a Flow DEMO link the ticket already has: its deliverables / demo links "
         "(mcp__%(server)s__get_ticket), the brief, its attachments and comments "
-        "(https://flow.sofiapulse.com/demo/...).\n"
+        "(https://flow.sofiapulse.com/demo/...), and the ticket's showcase: its slug from "
+        "mcp__%(server)s__presentation_summary, then `" + SOFIA_BIN + " showcase <slug>` prints its "
+        "`demo_url` (the Flow campaign) and the client's comments per unit.\n"
         "- A demo link is there and the client does NOT ask for a new link or a new campaign: that "
         "campaign is THIS project. Find its local folder (the brief.sh project whose campaign it is) "
         "and bring that SAME campaign to the production brief IN PLACE "

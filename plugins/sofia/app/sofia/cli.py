@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from . import config
+from . import config, showcase
 from .daemon import Sofia
 from .telegram import Telegram, TelegramError
 
@@ -217,7 +217,7 @@ def cmd_restart(_args):
 
 
 COMMANDS = {"restart": cmd_restart, "setup": cmd_setup, "doctor": cmd_doctor, "run": cmd_run, "status": cmd_status,
-            "install": cmd_install, "uninstall": cmd_uninstall}
+            "install": cmd_install, "uninstall": cmd_uninstall, "showcase": showcase.main}
 
 
 def main(argv=None):
@@ -229,6 +229,7 @@ def main(argv=None):
               "sofia install    запускать автоматически при входе (macOS)\n"
               "sofia restart    перезапустить (после обновления)\n"
               "sofia uninstall  убрать автозапуск\n"
-              "sofia status     что сейчас в работе")
+              "sofia status     что сейчас в работе\n"
+              "sofia showcase   ссылка на Flow и правки клиента из showcase тикета")
         return 0
     return COMMANDS[argv[0]](argv[1:]) or 0

@@ -468,7 +468,8 @@ class RevisionTest(FlowTest):
         self.assertIn("--resume", run)
         self.assertIn("back in Rework Needed", run[1])
         self.assertIn("download the CURRENT version", run[1])
-        self.assertIn("SAME Flow campaign https://flow.example/c/1", run[1])
+        self.assertIn("COMMENTS on the showcase", run[1])
+        self.assertIn("The campaign to edit is https://flow.example/c/1", run[1])
         self.assertTrue(any("вернулся в Rework Needed" in m["text"] for m in self.fake.sent()))
         poll = [c["args"] for c in self.claude_calls() if "--json-schema" in c["args"]][-1][1]
         self.assertIn("status='Rework Needed'", poll)
@@ -490,18 +491,21 @@ class RevisionTest(FlowTest):
         self.assertNotIn("--resume", run)
         self.assertIn("Revisions for an existing project", run[1])
 
-    def test_rework_for_a_ticket_sofia_never_built_asks_for_the_link(self):
+    def test_rework_for_a_ticket_sofia_never_built_finds_the_link_itself(self):
+        # LinkedIn - Klever 2026-11-24: built by hand, back with the client's comments on the showcase
         n = len(self.runs())
         self.poll([{"ticket_id": "t-old", "title": "Old Brand", "mrm_status": "Rework Needed"}])
         t = self.sofia.state["tickets"]["t-old"]
-        self.assertEqual(t["state"], "question")
-        self.assertEqual(len(self.runs()), n)
-        self.assertIn("ссылки на кампанию", self.fake.sent()[-1]["text"])
-        self.fake.push(message={"message_id": 602, "chat": {"id": CHAT}, "from": {"id": USER},
-                                "message_thread_id": t["thread_id"], "text": "https://flow.example/c/9"})
         self.spin(lambda: len(self.runs()) > n and t["state"] == "review")
-        self.assertIn("Revisions for an existing project", self.runs()[-1][1])
-        self.assertIn("https://flow.example/c/9", self.runs()[-1][1])
+        run = self.runs()[-1][1]
+        self.assertIn("Revisions for an existing project", run)
+        self.assertIn("presentation_summary", run)
+        self.assertIn("showcase <slug> --since", run)
+        self.assertIn("demo_url", run)
+        self.assertIn("get_brief", run)
+        self.assertEqual(run.count("MRM ticket "), 1)       # the rework prompt once, not twice
+        self.assertNotIn("(The ticket came back from MRM", run)
+        self.assertFalse(any("ссылки на кампанию" in m["text"] for m in self.fake.sent()))
 
 
 
@@ -790,3 +794,55 @@ class HeartbeatTest(FlowTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShowcaseTest(unittest.TestCase):
+    """The client's comments per unit from the showcase API (LinkedIn - Klever, 2026-11-24)."""
+
+    def test_revisions_per_unit(self):
+        from sofia import showcase
+        deck = {"demo_url": "https://flow.sofiapulse.com/demo/x/campaign/1", "title": "LinkedIn",
+                "sections": [{"label": "Display 300×250", "variants": [{"flow_mockup_id": "a"}, {"flow_mockup_id": "b"}]},
+                             {"label": "Display 970×250", "variants": [{"flow_mockup_id": "c"}]}]}
+        fb = [
+            {"section_index": 0, "variant_index": 0, "reaction": "needs_changes", "comment": "old", "created_at": "2026-11-20T22:16", "resolved_at": "x"},
+            {"section_index": 0, "variant_index": 0, "reaction": "needs_changes", "comment": "new headline", "created_at": "2026-11-24T15:52:49"},
+            {"section_index": 0, "variant_index": 1, "reaction": "needs_changes", "comment": "was", "created_at": "2026-11-20T22:17"},
+            {"section_index": 0, "variant_index": 1, "reaction": "approve", "comment": None, "created_at": "2026-11-24T15:54"},
+            {"section_index": 1, "variant_index": 0, "reaction": "needs_changes", "comment": "round 1", "created_at": "2026-11-20T22:34"},
+            {"section_index": 1, "variant_index": 0, "reaction": "needs_changes", "comment": "economy", "created_at": "2026-11-24T15:55"},
+        ]
+        opener = FakeOpener({"/slug-1": deck, "/slug-1/feedback": fb})
+        r = showcase.report("https://mrm.sofiapulse.com/p/slug-1", "2026-11-24T15:52", opener)
+        self.assertEqual(r["demo_url"], "https://flow.sofiapulse.com/demo/x/campaign/1")
+        self.assertEqual(r["showcase"], "https://mrm.sofiapulse.com/p/slug-1")
+        u = {x["unit"]: x for x in r["units"]}
+        self.assertEqual(list(u), ["Display 300×250 #1", "Display 300×250 #2", "Display 970×250"])
+        self.assertEqual([c["comment"] for c in u["Display 300×250 #1"]["todo"]], ["new headline"])  # resolved one skipped
+        self.assertEqual(u["Display 300×250 #2"]["todo"], [])                                        # approved last
+        self.assertEqual([(c["comment"], c["round"]) for c in u["Display 970×250"]["todo"]],
+                         [("round 1", "earlier"), ("economy", "this")])
+
+
+class FakeOpener:
+    def __init__(self, pages):
+        self.pages = pages
+
+    def __call__(self, req, timeout=None):
+        import io
+        path = req.full_url.split("/public", 1)[1]
+        return _Resp(json.dumps(self.pages[path]).encode())
+
+
+class _Resp:
+    def __init__(self, body):
+        self.body = body
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
