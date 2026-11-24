@@ -1050,7 +1050,10 @@ class Sofia:
         t.pop("nudges", None)
         if status == "question":
             t["state"] = "question"
-            self.say("%s\n\n❓ Ответьте в этой теме." % text, t)
+            # the campaign may already be in Flow while she asks (Midwest 2026-11-24): show its link
+            self.say("%s%s\n\n❓ Ответьте в этой теме." % (
+                text, "\n\n🔗 " + link if link else ("\n\n🔗 (прошлая) " + t["link"] if t.get("link") else
+                                                    "\n\n🔗 Ссылки на Flow пока нет: кампания не опубликована.")), t)
             return
         if status == "manual":
             if text:

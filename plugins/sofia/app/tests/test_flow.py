@@ -150,7 +150,9 @@ class FlowTest(unittest.TestCase):
         self.set_tickets([{"ticket_id": "t-new", "title": "New ASKS Brand", "priority": "medium", "reason": "proactive"}])
         self.fake.push(message={"message_id": 502, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/poll"})
         self.spin(lambda: "t-new" in tickets and self.state("t-new") == "question")
-        self.assertIn("Какое видео", [m for m in self.fake.sent() if m.get("message_thread_id") == tickets["t-new"]["thread_id"]][-1]["text"])
+        asked = [m for m in self.fake.sent() if m.get("message_thread_id") == tickets["t-new"]["thread_id"]][-1]["text"]
+        self.assertIn("Какое видео", asked)
+        self.assertIn("Ссылки на Flow пока нет", asked)     # a question always says where the link stands
         # state survives a restart
         from sofia import config
         self.assertEqual(config.load_state()["tickets"]["t-high"]["state"], "approved")
