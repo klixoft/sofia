@@ -12,7 +12,7 @@ from .telegram import Telegram, TelegramError
 PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
 IDLE_STATES = ("review", "question", "failed", "approved", "rework")   # rework = revisions wait for a slot
 RESTARTABLE = IDLE_STATES + ("running", "queued")   # taken into work: /restart builds it from scratch
-CLOSABLE = IDLE_STATES + ("queued", "backlog", "hold")  # closed here when it leaves MRM (never a live run)
+CLOSABLE = IDLE_STATES + ("queued", "backlog", "hold", "manual")  # closed here when it leaves MRM (never a live run)
 CLOSE_AFTER_MISSES = 2   # MRM polls in a row without the ticket before it is closed (one bad poll is not enough)
 HELPER_TIMEOUT = 600     # an MRM poll or hand-in that runs this long is stuck
 LIST_FRESH = 60          # /list answers at once when MRM was checked this recently
@@ -124,6 +124,8 @@ class Sofia:
         """A message for a ticket. One already delivered (approved, or closed because it left MRM)
         gets it as revisions to apply to the same Flow campaign."""
         ticket.pop("from_mrm", None)   # the user wrote: it runs even on pause
+        if ticket["state"] == "manual":   # changed his mind: back to Sofia
+            ticket["state"] = "question"
         if ticket["state"] in ("approved", "closed") or ticket.get("revision"):
             first = not ticket.get("revision")
             self.open_revision(ticket)
@@ -203,6 +205,10 @@ class Sofia:
         return "\n".join(parts).strip() or None
 
     def on_command(self, cmd, ticket=None, args=""):
+        if cmd == "/byhand":
+            if not ticket:
+                return self.say("Напишите /byhand в теме тикета, который ведёте сами.")
+            return self.mark_manual(ticket)
         if cmd == "/mode":
             return self.on_mode(args, ticket)
         if cmd in ("/auto", "/manual"):
@@ -263,7 +269,8 @@ class Sofia:
         return self.say("Команды: /status — что в работе, /list — что не запущено, /restart — запустить "
                         "взятый тикет с нуля (в его теме или из списка), /pause — не брать новые, "
                         "/ready (или /resume) — продолжить после паузы или лимита, /poll — проверить MRM сейчас, "
-                        "/model — модель координатора, /mode — автоматический или ручной режим.", ticket)
+                        "/model — модель координатора, /mode — автоматический или ручной режим, /byhand — в теме "
+                        "тикета: его ведёте вы сами (София его не трогает и не сдаёт).", ticket)
 
     # ---------- auto / manual ----------
 
@@ -419,6 +426,14 @@ class Sofia:
                 note = "Передала: " + t["title"][:150]
             else:
                 note = "Нечего передавать"
+        elif data.startswith("mn:"):
+            t = self.state["tickets"].get(data[3:])
+            if t:
+                self.tg.clear_buttons(self.chat, msg.get("message_id"))
+                self.mark_manual(t)
+                note = "Ведёте вы"
+        elif data.startswith("ap:") and (self.state["tickets"].get(data[3:]) or {}).get("state") == "manual":
+            note = "Тикет ведёте вы — в MRM не сдаю"
         elif data.startswith("ap:"):
             t = self.state["tickets"].get(data[3:])
             if t:
@@ -481,7 +496,7 @@ class Sofia:
                  % why if self.state["paused"] else "Работаю ▶"]
         lines.append("Режим: %s (/mode)" % self.mode_label())
         for key, label in (("running", "В работе"), ("rework", "Правки ждут запуска"),
-                           ("question", "Жду вашего ответа"),
+                           ("question", "Жду вашего ответа"), ("manual", "Ведёте вы ✋"),
                            ("review", "На проверке у вас"), ("failed", "С ошибкой")):
             for title in groups.get(key, []):
                 lines.append("%s: %s" % (label, title))
@@ -632,7 +647,7 @@ class Sofia:
     def rework_from_mrm(self, t):
         """The ticket is in Rework Needed in MRM. On the way in (once): take its revisions from the
         brief again and apply them to the same campaign."""
-        if t.get("in_rework") or t.get("revision"):   # already seen, or revisions already under way
+        if t.get("in_rework") or t.get("revision") or t.get("state") == "manual":   # seen / under way / yours
             t["in_rework"] = True
             return
         t["in_rework"] = True
@@ -691,10 +706,11 @@ class Sofia:
                          key=self.order)
         rework = sorted([t for t in tickets if t.get("in_rework") and t["state"] != "closed"], key=self.order)
         rework_wait = [t for t in rework if t.get("from_mrm") and t["id"] not in self.procs]
+        by_hand = sorted([t for t in tickets if t["state"] == "manual" and not t.get("in_rework")], key=self.order)
         checked = self.state.get("last_poll_ok")
         stamp = "MRM проверен в " + time.strftime("%H:%M", time.localtime(checked)) if checked else \
             "MRM ещё не проверен"
-        if not waiting and not rework:
+        if not waiting and not rework and not by_hand:
             return "Нет тикетов, ожидающих запуска. " + stamp + ".", None
         lines = []
         if waiting:
@@ -715,6 +731,10 @@ class Sofia:
             for t in rework:
                 lines.append("%s — %s · %s · срок %s" % (self.rework_label(t), t["title"],
                                                         t.get("priority") or "—", t.get("due_date") or "—"))
+        if by_hand:
+            lines.append("")
+            lines.append("✋ Ведёте вы (%d) — Сама не беру, в MRM не сдаю:" % len(by_hand))
+            lines.extend("%s · срок %s" % (t["title"], t.get("due_date") or "—") for t in by_hand)
         buttons = self.take_buttons(waiting) + [("🔁 " + t["title"][:55], "rw:" + t["id"])
                                                 for t in rework_wait]
         return "\n".join(lines), buttons or None
@@ -726,7 +746,7 @@ class Sofia:
             return "ждёт запуска — нажмите" if (self.manual() or self.state["paused"]) else "в очереди"
         if t["state"] == "question" and not t.get("built"):
             return "жду ссылку на кампанию"
-        return {"review": "правки на проверке у вас", "question": "жду вашего ответа",
+        return {"manual": "ведёте вы ✋", "review": "правки на проверке у вас", "question": "жду вашего ответа",
                 "failed": "с ошибкой", "rework": "в очереди", "approved": "одобрено"}.get(t["state"], t["state"])
 
     # ---------- build sessions ----------
@@ -871,9 +891,7 @@ class Sofia:
                 if ticket and time.time() - ticket.get("started", 0) > limit:
                     self.kill(ticket)
                     del self.procs[key]
-                    ticket["state"] = "failed"
-                    self.say("Сессия работала дольше %d минут, я её остановила. "
-                             "Напишите сюда, чтобы продолжить." % self.cfg["run_timeout_minutes"], ticket)
+                    self.timed_out(ticket)
                 continue
             del self.procs[key]
             self.helper_since.pop(key, None)
@@ -937,6 +955,36 @@ class Sofia:
             lines.append("Координатор: " + text[:400])
         return "\n".join(lines)
 
+    def timed_out(self, t):
+        """Stopped after run_timeout_minutes: say where it got to, and keep it resumable."""
+        t["state"] = "failed"
+        if t.get("session_id") and runner.transcript_path(t["session_id"]):
+            t["built"] = True   # the session is on disk: a message resumes it, never a rebuild from scratch
+        now = time.time()
+        last, text = runner.progress(t.get("session_id"))
+        report = self.progress_report(t, int((now - t.get("started", now)) / 60),
+                                      int((now - (last or now)) / 60), text)
+        report = report.replace("⏳", "⛔", 1).replace(" в работе", " — остановила по лимиту времени (%d мин)"
+                                                        % self.cfg["run_timeout_minutes"], 1)
+        link = ("Ссылка на кампанию: " + t["link"]) if t.get("link") else "Ссылки на кампанию во Flow ещё нет."
+        log("timeout", t["title"])
+        self.say("%s\n%s\n\nНапишите сюда «продолжай» — продолжу ту же сессию с этого места; /restart — "
+                 "собрать заново с нуля; ✋ — если доделаете сами." % (report, link), t,
+                 buttons=[("✋ Веду сам", "mn:" + t["id"])])
+
+    def mark_manual(self, t, why="вы ведёте его сами"):
+        """The user handles this ticket himself: out of Sofia's queue, never handed in to MRM by her."""
+        if t["id"] in self.procs:
+            self.kill(t)
+            del self.procs[t["id"]]
+        t["state"] = "manual"
+        t["inbox"] = []
+        for key in ("revision", "from_mrm", "restart", "offered"):
+            t.pop(key, None)
+        log("manual", t["title"])
+        self.say("Отметила: %s ✋ Я его не трогаю и в MRM ничего не сдаю. Передумаете — напишите сюда."
+                 % why, t)
+
     def kill(self, ticket):
         try:
             os.killpg(ticket["pid"], signal.SIGTERM)
@@ -982,10 +1030,14 @@ class Sofia:
             t["state"] = "question"
             self.say("%s\n\n❓ Ответьте в этой теме." % text, t)
             return
+        if status == "manual":
+            if text:
+                self.say(text, t)
+            return self.mark_manual(t, "тикет ведёте вы (сессия ничего не меняла)")
         t["state"] = "review"
         body = text + ("\n\n🔗 " + t["link"] if t.get("link") else "")
         self.say(body + "\n\nПравки — текстом или голосом в этой теме.", t,
-                 buttons=[("✅ Одобрить", "ap:" + t["id"])])
+                 buttons=[("✅ Одобрить", "ap:" + t["id"]), ("✋ Веду сам", "mn:" + t["id"])])
 
     # ---------- loop ----------
 

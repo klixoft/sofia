@@ -657,6 +657,75 @@ class BoardsTest(FlowTest):
     test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
 
 
+class ManualAndTimeoutTest(FlowTest):
+    def test_a_ticket_you_handle_yourself_is_never_handed_in(self):
+        tickets = self.sofia.state["tickets"]
+        self.spin(lambda: len(tickets) == 2)
+        self.fake.push(callback_query={"id": "k1", "from": {"id": USER}, "data": "take:t-high", "message": {"message_id": 1}})
+        self.spin(lambda: self.state("t-high") == "review")
+        review = [m for m in self.fake.sent() if m.get("reply_markup")][-1]
+        datas = [b["callback_data"] for row in review["reply_markup"]["inline_keyboard"] for b in row]
+        self.assertEqual(datas, ["ap:t-high", "mn:t-high"])          # approve, or "I handle it myself"
+        self.fake.push(message={"message_id": 900, "chat": {"id": CHAT}, "from": {"id": USER},
+                                "message_thread_id": tickets["t-high"]["thread_id"], "text": "/byhand"})
+        self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.state("t-high"), "manual")
+        self.assertIn("в MRM ничего не сдаю", self.fake.sent()[-1]["text"])
+        self.fake.push(callback_query={"id": "k2", "from": {"id": USER}, "data": "ap:t-high", "message": {"message_id": 2}})
+        self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.state("t-high"), "manual")
+        self.assertFalse([c for c in self.claude_calls() if "add_demo_link" in c["args"][1]])   # no hand-in
+        self.assertIn("✋ Ведёте вы (1)", self.sofia.list_text()[0])
+        self.assertIn("Ведёте вы ✋: High Brand", self.sofia.status_text())
+        # Rework Needed in MRM does not pull it back
+        self.set_tickets([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
+        self.sofia.state["last_poll"] = 0
+        self.spin(lambda: tickets["t-high"].get("in_rework"))
+        for _ in range(3):
+            self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.state("t-high"), "manual")
+
+    def test_a_session_that_says_manual_is_not_put_on_review(self):
+        from sofia import runner
+        status, link, text = runner.parse_answer(
+            {"result": "Ничего не меняла, тикет ведёт Павел.\nSOFIA_STATUS: manual\nSOFIA_LINK: https://x/1"}, 0)
+        self.assertEqual(status, "manual")
+        t = {"id": "m1", "title": "Trout", "state": "running", "thread_id": 9, "inbox": [],
+             "out": os.path.join(self.tmp, "none.json")}
+        self.sofia.state["tickets"]["m1"] = t
+        open(t["out"], "w").write(json.dumps({"type": "result", "is_error": False,
+            "result": "Ничего не меняла.\nSOFIA_STATUS: manual"}))
+        self.sofia.finish_run(t, 0)
+        self.assertEqual(t["state"], "manual")
+        self.assertFalse(any(b.get("reply_markup") and "ap:m1" in json.dumps(b["reply_markup"]) for b in self.fake.sent()))
+
+    def test_timeout_says_where_it_got_and_stays_resumable(self):
+        cc = os.path.join(self.tmp, "cc")
+        os.environ["CLAUDE_CONFIG_DIR"] = cc
+        self.addCleanup(os.environ.pop, "CLAUDE_CONFIG_DIR", None)
+        sub = os.path.join(cc, "projects", "p", "sid-9", "subagents")
+        os.makedirs(sub)
+        with open(os.path.join(cc, "projects", "p", "sid-9.jsonl"), "w") as f:
+            f.write(json.dumps({"message": {"role": "assistant", "content": [
+                {"type": "text", "text": "READY. Запускаю публикацию во Flow."}]}}) + "\n")
+        json.dump({"agentType": "banner-kit:banner-flow-publisher", "description": "Publish VW"},
+                  open(os.path.join(sub, "a1.meta.json"), "w"))
+        open(os.path.join(sub, "a1.jsonl"), "w").close()
+        t = {"id": "v", "title": "VWG T-Roc", "state": "running", "session_id": "sid-9", "thread_id": 7,
+             "started": time.time() - 241 * 60, "inbox": []}
+        self.sofia.state["tickets"]["v"] = t
+        self.sofia.timed_out(t)
+        text = self.fake.sent()[-1]["text"]
+        self.assertIn("остановила по лимиту времени", text)
+        self.assertIn("Сейчас: публикация во Flow — Publish VW", text)
+        self.assertIn("READY. Запускаю публикацию во Flow.", text)
+        self.assertIn("Ссылки на кампанию во Flow ещё нет", text)
+        self.assertEqual(t["state"], "failed")
+        self.assertTrue(t["built"])                        # a message resumes the same session
+
+    test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
+
+
 class HeartbeatTest(FlowTest):
     def test_progress_and_stall(self):
         cc = os.path.join(self.tmp, "cc")

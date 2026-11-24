@@ -25,8 +25,12 @@ The user reads ONLY your final message of each turn, in Telegram, on a phone, an
 - The link you give is the campaign's PREVIEW (demo) page that only shows the banners:
   get_campaign -> demoLink, https://flow.sofiapulse.com/demo/<company>/campaign/<id>. Never the
   editor address (/campaigns-v2/<id>, it opens the campaign for editing), never an /api/ address.
+- done = you built or changed the campaign in this turn. When the user says he handles the ticket
+  himself (by hand, outside Sofia), or there was nothing for you to do and you changed NOTHING in
+  Flow, the status is `manual`, never done, and give no link: Sofia must not hand in to MRM, as her
+  own delivery, a campaign she did not build or change.
 - The very last lines of every final message must be exactly:
-SOFIA_STATUS: done | question | failed
+SOFIA_STATUS: done | question | failed | manual
 SOFIA_LINK: <the campaign's PREVIEW link, when one exists>"""
 
 POLL_SCHEMA = {
@@ -339,7 +343,7 @@ LINK_RE = re.compile(r"^\s*SOFIA_LINK:\s*(\S+)\s*$", re.M | re.I)
 
 
 def parse_answer(result, exit_code):
-    """-> (status, link, text). status: done | question | failed | unfinished.
+    """-> (status, link, text). status: done | question | failed | unfinished | manual.
 
     unfinished = the session ended its turn WITHOUT the SOFIA_STATUS line and without a link: it
     stopped in the middle ("waiting for the publisher…"), it did not ask the user anything."""
@@ -355,7 +359,7 @@ def parse_answer(result, exit_code):
     if result.get("is_error") or exit_code not in (0, None):
         return "failed", link, clean
     status = status_m.group(1).lower() if status_m else ("done" if link else "unfinished")
-    if status not in ("done", "question", "failed", "unfinished"):
+    if status not in ("done", "question", "failed", "unfinished", "manual"):
         status = "question"
     return status, link, clean
 
