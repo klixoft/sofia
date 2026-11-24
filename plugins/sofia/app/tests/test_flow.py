@@ -727,6 +727,26 @@ class ManualAndTimeoutTest(FlowTest):
         self.assertEqual(t["state"], "manual")
         self.assertFalse(any(b.get("reply_markup") and "ap:m1" in json.dumps(b["reply_markup"]) for b in self.fake.sent()))
 
+    def test_manual_for_her_own_campaign_goes_on_review_unless_the_user_said_by_hand(self):
+        # OpenAI Six Nations 2026-11-24: «утверждаю как есть» -> nothing changed -> manual -> «ведёте вы»
+        for i, (said, want) in enumerate((("Утверждаю набор как есть.", "review"),
+                                          ("Этот тикет веду сам, не трогай.", "manual"))):
+            tid = "own%d" % i
+            t = {"id": tid, "title": "Six Nations", "state": "running", "thread_id": 9, "inbox": [],
+                 "built": True, "link": "https://flow.example/c/9", "last_feedback": said,
+                 "out": os.path.join(self.tmp, tid + ".json")}
+            self.sofia.state["tickets"][tid] = t
+            open(t["out"], "w").write(json.dumps({"type": "result", "is_error": False,
+                "result": "Во Flow ничего не менял.\nSOFIA_STATUS: manual\nSOFIA_LINK:"}))
+            self.sofia.finish_run(t, 0)
+            self.assertEqual(t["state"], want)
+            last = self.fake.sent()[-1]
+            if want == "review":
+                self.assertIn("https://flow.example/c/9", last["text"])
+                self.assertIn("ap:" + tid, json.dumps(last.get("reply_markup")))
+            else:
+                self.assertIn("в MRM ничего не сдаю", last["text"])
+
     def test_timeout_says_where_it_got_and_stays_resumable(self):
         cc = os.path.join(self.tmp, "cc")
         os.environ["CLAUDE_CONFIG_DIR"] = cc

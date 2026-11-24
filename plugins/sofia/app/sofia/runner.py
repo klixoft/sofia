@@ -25,10 +25,12 @@ The user reads ONLY your final message of each turn, in Telegram, on a phone, an
 - The link you give is the campaign's PREVIEW (demo) page that only shows the banners:
   get_campaign -> demoLink, https://flow.sofiapulse.com/demo/<company>/campaign/<id>. Never the
   editor address (/campaigns-v2/<id>, it opens the campaign for editing), never an /api/ address.
-- done = you built or changed the campaign in this turn. When the user says he handles the ticket
-  himself (by hand, outside Sofia), or there was nothing for you to do and you changed NOTHING in
-  Flow, the status is `manual`, never done, and give no link: Sofia must not hand in to MRM, as her
-  own delivery, a campaign she did not build or change.
+- done = you built or changed the campaign in this turn, OR it is the campaign you built for this ticket
+  earlier and it needs no change now (the user approved it as it is, his answer changes nothing): give
+  its link — Sofia shows it with the approve button and hands it in. `manual` ONLY when the user says he
+  handles the ticket himself (by hand, outside Sofia), or the campaign is not one you built for this
+  ticket and you changed NOTHING in Flow; then give no link: Sofia must not hand in to MRM, as her own
+  delivery, a campaign she did not build or change.
 - The very last lines of every final message must be exactly:
 SOFIA_STATUS: done | question | failed | manual
 SOFIA_LINK: <the campaign's PREVIEW link, when one exists>"""

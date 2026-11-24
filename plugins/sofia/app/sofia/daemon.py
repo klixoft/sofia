@@ -54,6 +54,9 @@ def pid_alive(pid):
 
 
 NOT_YOURS = re.compile(r"not_yours|aren't this ticket's designer|not this ticket's designer", re.I)
+# the user's own words that he handles a ticket himself (a session's `manual` is trusted only with them,
+# for a campaign Sofia built: OpenAI Six Nations 2026-11-24, «утверждаю как есть» became «ведёте вы»)
+BY_HAND = re.compile(r"\bсам[аи]?\b|вручную|by hand|myself", re.I)
 REWORK_FROM_MRM = "(The ticket came back from MRM with revisions.)"
 
 
@@ -141,6 +144,7 @@ class Sofia:
             return self.say("Приняла правки — внесу их в ту же кампанию%s и пришлю ссылку с кнопкой "
                             "«Одобрить»." % (": " + ticket["link"] if ticket.get("link") else ""), ticket)
         ticket.pop("from_mrm", None)
+        ticket["last_feedback"] = feedback[:2000]
         ticket.setdefault("inbox", []).append(feedback)
         if ticket["id"] in self.procs:
             self.say("Приняла. Передам, как только закончится текущий шаг.", ticket)
@@ -1017,6 +1021,13 @@ class Sofia:
         result = runner.read_result(t["out"])
         status, link, text = runner.parse_answer(result, code)
         log("finished", t["title"], "->", status, "exit", code)
+        was_built = t.get("built")
+        if status == "manual" and was_built and t.get("link") and not BY_HAND.search(t.get("last_feedback") or ""):
+            # her own campaign and nothing to change (the user approved it as it is): it goes on review
+            # with its link and the approve button, it is not taken out of her hands
+            log("manual from the session ignored:", t["title"], "-> review")
+            status = "done"
+        t.pop("last_feedback", None)
         if link:
             t["link"] = link
         if status == "failed":
