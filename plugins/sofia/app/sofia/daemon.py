@@ -53,6 +53,7 @@ def pid_alive(pid):
         return False
 
 
+NOT_YOURS = re.compile(r"not_yours|aren't this ticket's designer|not this ticket's designer", re.I)
 REWORK_FROM_MRM = "(The ticket came back from MRM with revisions.)"
 
 
@@ -149,7 +150,7 @@ class Sofia:
     def open_revision(self, t):
         """Back into work for revisions; it stays open (never auto-closed) until it is approved."""
         t["revision"] = True
-        for key in ("closed_from", "closed_at", "missed", "handed_in"):
+        for key in ("closed_from", "closed_at", "missed", "handed_in", "status_only"):
             t.pop(key, None)
         if t["id"] not in self.procs and t["state"] in ("approved", "closed", "review", "failed"):
             t["state"] = "rework"
@@ -440,6 +441,7 @@ class Sofia:
         elif data.startswith("ap:"):
             t = self.state["tickets"].get(data[3:])
             if t:
+                t["status_only"] = runner.status_only(t)   # decided now: the approval ends the revision
                 t.pop("revision", None)
                 t["state"] = "approved"
                 t["approved_at"] = time.time()
@@ -467,18 +469,36 @@ class Sofia:
                                            config.path("runs", t["id"], "handin.json"))
         except OSError as e:
             return self.handin_problem(t, "не могу запустить Claude Code: %s" % e)
-        self.say("Одобрено ✅\nСсылка: %s\nДобавляю её в Deliverables тикета и перевожу его в %s."
-                 % (t["link"], status), t)
+        self.say("Одобрено ✅\nСсылка: %s\n%s %s." % (
+            t["link"], "Кампания та же — ссылку не трогаю, только перевожу тикет в" if runner.status_only(t)
+            else "Добавляю её в Deliverables тикета и перевожу его в", status), t)
 
     def finish_handin(self, t, exit_code):
         out = config.path("runs", t["id"], "handin.json")
         result = runner.read_result(out)
         answer = (result or {}).get("structured_output") or {}
+        only = runner.status_only(t)
+        if answer.get("link_added") or only:
+            answer["link_added"] = True
+            t["link_in_mrm"] = t.get("link")
         if answer.get("link_added") and answer.get("status_set"):
             t["handed_in"] = time.time()
             log("handed in", t["title"])
-            return self.say("В MRM готово: ссылка в Deliverables, статус %s."
-                            % config.board_of(self.cfg, t)["done"], t)
+            return self.say("В MRM готово: %sстатус %s." % (
+                "кампания та же, ссылку не трогала, " if only else "ссылка в Deliverables, ",
+                config.board_of(self.cfg, t)["done"]), t)
+        why = str(answer.get("detail") or (result or {}).get("result") or "")
+        if answer.get("link_added") and NOT_YOURS.search(why):
+            # the board has no designer (or another one): MRM lets only its designer move the status
+            # (LinkedIn - Klever 2026-11-24, Design Production) — the link is in, the status is yours
+            t["handed_in"] = time.time()
+            log("handed in (link only, not the board's designer)", t["title"])
+            b = config.board_of(self.cfg, t)
+            return self.say("В MRM: %s Статус %s поставьте сами — в %s вы не "
+                            "дизайнер этого тикета, и MRM не даёт мне его менять (или назначьте себя "
+                            "дизайнером там — тогда дальше буду ставить сама)." % (
+                                "кампания та же, ссылка уже в тикете ✅." if only else "ссылка в Deliverables ✅.",
+                                b["done"], b["space"]), t)
         done = "ссылка добавлена, статус не сменился" if answer.get("link_added") else "ссылка не добавлена"
         why = (answer.get("detail") or (result or {}).get("result") or runner.tail(out + ".log")
                or "код %s" % exit_code)

@@ -5,10 +5,13 @@ args = sys.argv[1:]
 with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
     f.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
 prompt = args[args.index("-p") + 1]
-if "add_demo_link" in prompt:
-    ok = "REFUSED" not in os.environ.get("FAKE_HANDIN", "")
+if "add_demo_link" in prompt or "set_status with" in prompt:
+    mode = os.environ.get("FAKE_HANDIN", "")
+    ok = not mode
+    detail = ("" if ok else "set_status refused: error \"not_yours\", You aren't this ticket's designer "
+              "in Design Production" if mode == "NOT_YOURS" else "checklist: add GIFs first")
     print(json.dumps({"type": "result", "is_error": False, "result": "ok", "structured_output": {
-        "link_added": True, "status_set": ok, "detail": "" if ok else "checklist: add GIFs first"}}))
+        "link_added": True, "status_set": ok, "detail": detail}}))
 elif "--json-schema" in args:
     tickets = json.load(open(os.environ["FAKE_TICKETS"]))
     for row in tickets:   # rows of the tests are the user's own unless they say otherwise

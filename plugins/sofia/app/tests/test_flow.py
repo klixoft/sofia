@@ -443,7 +443,12 @@ class RevisionTest(FlowTest):
         self.poll([{"ticket_id": "x", "title": "X"}])
         self.assertEqual(self.state("t-high"), "review")   # under revision: never closed by itself
         self.fake.push(callback_query={"id": "c3", "from": {"id": USER}, "data": "ap:t-high", "message": {"message_id": 3}})
-        self.spin(lambda: len([c for c in self.claude_calls() if "add_demo_link" in c["args"][1]]) == 2)
+        # revisions to the SAME campaign: only the status changes, the link is not added again
+        self.spin(lambda: len([c for c in self.claude_calls() if "set_status" in c["args"][1]]) == 2)
+        last = [c["args"] for c in self.claude_calls() if "set_status" in c["args"][1]][-1]
+        self.assertIn("Do NOT add or change any link", last[1])
+        self.assertNotIn("mcp__claude_ai_MRM__add_demo_link", last)
+        self.spin(lambda: any("ссылку не трогала" in m["text"] for m in self.fake.sent()))
         handin = [c["args"] for c in self.claude_calls() if "add_demo_link" in c["args"][1]][-1]
         self.assertIn("status='Waiting Review'", handin[1])
         self.assertFalse(self.high.get("revision"))
@@ -476,7 +481,7 @@ class RevisionTest(FlowTest):
         self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
         self.assertEqual(len(self.runs()), n + 1)          # still in Rework: not started twice
         self.fake.push(callback_query={"id": "c5", "from": {"id": USER}, "data": "ap:t-high", "message": {"message_id": 5}})
-        self.spin(lambda: len([c for c in self.claude_calls() if "add_demo_link" in c["args"][1]]) == 2)
+        self.spin(lambda: len([c for c in self.claude_calls() if "set_status" in c["args"][1]]) == 2)
         self.poll([{"ticket_id": "x", "title": "X"}])        # now in Waiting Review
         self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
         self.spin(lambda: len(self.runs()) == n + 2)       # a second round of revisions starts again
@@ -646,14 +651,20 @@ class BoardsTest(FlowTest):
         self.assertIn("NEW project and a NEW Flow campaign", build[1])
         self.assertIn("-production", build[1])
         self.assertNotEqual(prod["thread_id"], tickets["t-high"].get("thread_id"))
-        # approval: link + status Ready on the Production board
+        # approval: link + status Ready on the Production board; the board has no designer, so MRM
+        # refuses the status (not_yours): the link counts as handed in, the status is the user's
+        os.environ["FAKE_HANDIN"] = "NOT_YOURS"
+        self.addCleanup(os.environ.pop, "FAKE_HANDIN", None)
         self.fake.push(callback_query={"id": "b1", "from": {"id": USER}, "data": "ap:" + key, "message": {"message_id": 2}})
         self.spin(lambda: prod.get("handed_in"))
+        os.environ.pop("FAKE_HANDIN")
+        self.assertIn("Статус Ready поставьте сами", self.fake.sent()[-1]["text"])
+        self.assertIn("в Design Production вы не дизайнер", self.fake.sent()[-1]["text"])
+        self.assertFalse(any("Не получилось отметить" in m["text"] for m in self.fake.sent()))
         handin = [c["args"] for c in self.claude_calls() if "add_demo_link" in c["args"][1]][-1][1]
         self.assertIn("ticket_id='t-high'", handin)
         self.assertIn("status='Ready'", handin)
         self.assertIn("space='Design Production'", handin)
-        self.assertIn("статус Ready", self.fake.sent()[-1]["text"])
         # sent back with revisions on Production
         from sofia import runner
         tp = runner.transcript_path

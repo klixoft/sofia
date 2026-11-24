@@ -248,7 +248,25 @@ HANDIN_SCHEMA = {
 }
 
 
+def status_only(ticket):
+    """Revisions to the SAME campaign: its link is already on the ticket in MRM (handed in before,
+    or the showcase's demo link) — only the status changes, the link is never added again."""
+    if "status_only" in ticket:   # fixed at the approval, which ends the revision
+        return ticket["status_only"]
+    return bool(ticket.get("revision")) and ticket.get("link_in_mrm") in (None, ticket.get("link"))
+
+
 def handin_prompt(ticket, cfg):
+    args = {"id": mrm_id(ticket), "link": ticket["link"], "server": cfg["mrm_server"],
+            "status": board_of(cfg, ticket)["done"], "space": board_of(cfg, ticket)["space"]}
+    if status_only(ticket):
+        return (
+            "The approved MRM ticket %(id)s had revisions to the SAME campaign: its demo link is "
+            "already on the ticket. Do NOT add or change any link. Load the tool with ToolSearch if it "
+            "is deferred and call it once: mcp__%(server)s__set_status with ticket_id='%(id)s', "
+            "status='%(status)s', space='%(space)s'.\n"
+            "Call no other tools. Report link_added = true (nothing to add) and status_set as the tool "
+            "answered, and in `detail` the tool's own words for anything refused or missing." % args)
     return (
         "Hand in the approved MRM ticket %(id)s. Load the two tools with ToolSearch if they are "
         "deferred and call them in this order, each once:\n"
@@ -257,18 +275,17 @@ def handin_prompt(ticket, cfg):
         "mcp__%(server)s__set_status with ticket_id='%(id)s', status='%(status)s', "
         "space='%(space)s'.\n"
         "Call no other tools. Report link_added and status_set as the tools answered, and in "
-        "`detail` the tool's own words for anything refused or missing (e.g. a checklist)."
-        % {"id": mrm_id(ticket), "link": ticket["link"], "server": cfg["mrm_server"],
-           "status": board_of(cfg, ticket)["done"], "space": board_of(cfg, ticket)["space"]})
+        "`detail` the tool's own words for anything refused or missing (e.g. a checklist)." % args)
 
 
 def handin_cmd(cfg, ticket):
+    tools = ["mcp__%s__set_status" % cfg["mrm_server"]]
+    if not status_only(ticket):
+        tools.insert(0, "mcp__%s__add_demo_link" % cfg["mrm_server"])
     cmd = [cfg["claude_bin"], "-p", handin_prompt(ticket, cfg), "--output-format", "json",
            "--json-schema", json.dumps(HANDIN_SCHEMA),
            "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
-           "--no-session-persistence",
-           "--allowedTools", "mcp__%s__add_demo_link" % cfg["mrm_server"],
-           "mcp__%s__set_status" % cfg["mrm_server"]]
+           "--no-session-persistence", "--allowedTools"] + tools
     if cfg.get("poll_model"):
         cmd += ["--model", cfg["poll_model"]]
     return cmd + list(cfg.get("extra_poll_args") or [])
