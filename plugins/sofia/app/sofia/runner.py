@@ -226,7 +226,8 @@ def proactive_note(ticket):
         "\n\nThis ticket is PROACTIVE (MRM reason «proactive»): a showcase of the brand for the seller. When get_brief has "
         "no brief (has_brief false, or no text that names units or features), build it with the banner kit's FAST ROUTE, "
         "as the first step after list_brands (create_brand when the brand is missing; its heading font goes to --font): "
-        "`brief.sh proactive <slug> --brand <id> --company <company> --ticket %(id)s --title \"%(title)s\"`. Its exit 4 "
+        "`brief.sh proactive <slug> --brand <id> --company <company> --ticket %(id)s --title \"%(title)s\" --locations <file>` — the file = the answer of list_brand_location_endpoints(brandId) saved first (the brand's stores open the map, the best-performing "
+        "mechanic; a brand with no stores: --no-stores). Its exit 4 "
         "(gaps in the Brand DNA) is still the fast route: the one Chrome look at the site takes the missing photos and "
         "the film, then `--add`; never the researcher, never the normal route. A seller's text that names units or "
         "features is a client brief: the normal route." % {"id": mrm_id(ticket), "title": ticket["title"]})
