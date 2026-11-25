@@ -213,7 +213,23 @@ def build_prompt(ticket, cfg):
         "Build the campaign and put it into Flow."
         % {"title": ticket["title"], "id": mrm_id(ticket), "server": cfg["mrm_server"],
            "priority": ticket.get("priority") or "-", "due": ticket.get("due_date") or "-"}
+        + proactive_note(ticket)
         + stage_note(ticket, cfg))
+
+
+def proactive_note(ticket):
+    """2026-11-25: four proactive night tickets were built 27–54 min — the prompt never said «proactive», so the sessions
+    did not find the banner kit's fast route (two went to the researcher, one did not see the route in brief.sh help)."""
+    if (ticket.get("reason") or "").lower() != "proactive":
+        return ""
+    return (
+        "\n\nThis ticket is PROACTIVE (MRM reason «proactive»): a showcase of the brand for the seller. When get_brief has "
+        "no brief (has_brief false, or no text that names units or features), build it with the banner kit's FAST ROUTE, "
+        "as the first step after list_brands (create_brand when the brand is missing; its heading font goes to --font): "
+        "`brief.sh proactive <slug> --brand <id> --company <company> --ticket %(id)s --title \"%(title)s\"`. Its exit 4 "
+        "(gaps in the Brand DNA) is still the fast route: the one Chrome look at the site takes the missing photos and "
+        "the film, then `--add`; never the researcher, never the normal route. A seller's text that names units or "
+        "features is a client brief: the normal route." % {"id": mrm_id(ticket), "title": ticket["title"]})
 
 
 def stage_note(ticket, cfg):
