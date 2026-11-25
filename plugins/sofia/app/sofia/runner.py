@@ -18,6 +18,12 @@ The user reads ONLY your final message of each turn, in Telegram, on a phone, an
   built as written. One you cannot build as written (a Flow limit, a kit rule against it, a picture you cannot
   get) is never replaced by something else on your own: build the rest, then end with SOFIA_STATUS: question naming
   it and the options (banner-kit contract.json `question`). Never ship a substitute and list it afterwards.
+- You work ONLY on the banners of this ticket: its project files and its Flow campaign. The banner kit is never
+  yours to change: no edit of the kit's tools, generators, kitlib, engine, templates, rules or kit-local, no kit
+  publish, no plugin update, no banner-learner — not even when the kit "would need" a parameter. A revision goes
+  into this project (its files, campaign.json theme.extraCss / extraCssBy, a script in <slug>-brief/gen/ run after
+  the generator, the live Flow mockup in place). One the project truly cannot carry: say so in the final message;
+  never ask the user to approve a kit change or a kit publish. (A guard hook enforces this.)
 - Final message: Russian, plain text, short, no markdown tables. List stand-ins and open gaps.
 - Your turn ends ONLY when the work is finished or you truly need the user. While a subagent or a
   background task is still running, do not write a final message ("waiting for the publisher…"): wait
@@ -343,7 +349,8 @@ def start(cmd, cwd, out_path):
     err = open(out_path + ".log", "wb")
     # `claude -p` stops background subagents 10 minutes after the session's last message and exits
     # (2026-11-21, Cars.com: the publisher was cut mid-check, no link was sent). 0 = wait for them.
-    env = dict(os.environ, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="0")
+    # SOFIA_RUN=1: banner-kit's hooks/sofia_guard.py denies every kit / plugin change in this session (2026-11-25).
+    env = dict(os.environ, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="0", SOFIA_RUN="1")
     try:
         return subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                                 start_new_session=True, env=env)
