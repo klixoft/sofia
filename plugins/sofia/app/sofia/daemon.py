@@ -57,6 +57,16 @@ NOT_YOURS = re.compile(r"not_yours|aren't this ticket's designer|not this ticket
 # the user's own words that he handles a ticket himself (a session's `manual` is trusted only with them,
 # for a campaign Sofia built: OpenAI Six Nations 2026-11-24, «утверждаю как есть» became «ведёте вы»)
 BY_HAND = re.compile(r"\bсам[аи]?\b|вручную|by hand|myself", re.I)
+# the permanent buttons under the message box: label -> command (2026-11-25, the user asked)
+KEYBOARD = [[("📋 Список", "/list"), ("📊 Статус", "/status")],
+            [("⏸ Пауза", "/pause"), ("▶️ Продолжить", "/ready")],
+            [("🔄 Проверить MRM", "/poll"), ("⚙️ Режим", "/mode")]]
+KEY_COMMANDS = {label: cmd for row in KEYBOARD for label, cmd in row}
+KEYBOARD_VERSION = 1
+MENU = [("list", "что не запущено"), ("status", "что в работе"), ("pause", "не брать новые"),
+        ("ready", "продолжить"), ("poll", "проверить MRM сейчас"), ("restart", "запустить тикет с нуля"),
+        ("mode", "автоматический или ручной режим"), ("model", "модель координатора"),
+        ("byhand", "в теме тикета: веду сам"), ("keys", "показать кнопки управления")]
 REWORK_FROM_MRM = "(The ticket came back from MRM with revisions.)"
 
 
@@ -74,7 +84,7 @@ class Sofia:
 
     # ---------- telegram helpers ----------
 
-    def say(self, text, ticket=None, buttons=None, silent=False):
+    def say(self, text, ticket=None, buttons=None, silent=False, keyboard=None):
         """Write to a ticket's topic (or to the group itself when ticket is None)."""
         thread = ticket.get("thread_id") if ticket else None
         reply_to = None
@@ -82,7 +92,7 @@ class Sofia:
             reply_to = ticket.get("root_message")   # group without topics: keep one reply chain
         try:
             ids = self.tg.send(self.chat, text, thread_id=thread, reply_to=reply_to, buttons=buttons,
-                               silent=silent)
+                               silent=silent, keyboard=keyboard)
         except TelegramError as e:
             log("telegram send failed:", e)
             return []
@@ -118,7 +128,11 @@ class Sofia:
             return
         text = (msg.get("text") or msg.get("caption") or "").strip()
         ticket = self.ticket_of(msg)
+        if text in KEY_COMMANDS:   # a permanent button: a command, never feedback for the topic's ticket
+            text = KEY_COMMANDS[text]
         if text.startswith("/"):
+            if text.split()[0].split("@")[0].lower() == "/list":
+                self.tg.delete(self.chat, msg.get("message_id"))   # the request goes with the old list
             words = text.split()
             return self.on_command(words[0].split("@")[0].lower(), ticket, " ".join(words[1:]))
         if not ticket:
@@ -225,6 +239,8 @@ class Sofia:
             return self.on_model(args, ticket)
         if cmd == "/status":
             return self.say(self.status_text(), ticket)
+        if cmd in ("/keys", "/menu", "/start"):
+            return self.show_keyboard(ticket)
         if cmd == "/pause":
             self.state["paused"] = True
             self.state["paused_by"] = "user"
@@ -278,7 +294,8 @@ class Sofia:
                         "взятый тикет с нуля (в его теме или из списка), /pause — не брать новые, "
                         "/ready (или /resume) — продолжить после паузы или лимита, /poll — проверить MRM сейчас, "
                         "/model — модель координатора, /mode — автоматический или ручной режим, /byhand — в теме "
-                        "тикета: его ведёте вы сами (София его не трогает и не сдаёт).", ticket)
+                        "тикета: его ведёте вы сами (София его не трогает и не сдаёт), /keys — показать "
+                        "кнопки управления.", ticket)
 
     # ---------- auto / manual ----------
 
@@ -572,8 +589,26 @@ class Sofia:
             self.send_list(ticket, note)
 
     def send_list(self, ticket=None, note=None):
+        """A new list replaces the previous one: the old messages are deleted (2026-11-25)."""
+        for mid in self.state.pop("list_messages", []):
+            self.tg.delete(self.chat, mid)
         text, buttons = self.list_text()
-        self.say(text + ("\n" + note if note else ""), ticket, buttons=buttons)
+        self.state["list_messages"] = self.say(text + ("\n" + note if note else ""), ticket, buttons=buttons)
+
+    def show_keyboard(self, ticket=None):
+        self.state["keyboard_version"] = KEYBOARD_VERSION
+        return self.say("Кнопки управления — под полем ввода. Если их не видно, нажмите значок ⌘ / ▦ "
+                        "справа в поле ввода.", ticket,
+                        keyboard=[[label for label, _ in row] for row in KEYBOARD])
+
+    def setup_menu(self):
+        """Once per version: the "/" command menu and the permanent buttons in the group."""
+        try:
+            self.tg.set_commands(MENU)
+        except TelegramError as e:
+            log("setMyCommands failed:", e)
+        if self.state.get("keyboard_version") != KEYBOARD_VERSION:
+            self.show_keyboard()
 
     def finish_poll(self, exit_code):
         out = config.path("runs", "poll.json")
@@ -1121,6 +1156,7 @@ class Sofia:
 
     def run(self):
         log("Sofia started; workspace", self.cfg["workspace"])
+        self.setup_menu()
         self.adopt()
         while True:
             self.tick()

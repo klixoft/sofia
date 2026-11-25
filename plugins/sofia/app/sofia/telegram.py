@@ -38,7 +38,7 @@ class Telegram:
         return self.call("getUpdates", http_timeout=timeout + 15, offset=offset,
                          timeout=timeout, allowed_updates=["message", "callback_query"])
 
-    def send(self, chat_id, text, thread_id=None, reply_to=None, buttons=None, silent=False):
+    def send(self, chat_id, text, thread_id=None, reply_to=None, buttons=None, silent=False, keyboard=None):
         """Send text (split into several messages when long). Returns the message ids."""
         ids = []
         chunks = split_text(text) or ["(пусто)"]
@@ -46,6 +46,9 @@ class Telegram:
             markup = None
             if buttons and i == len(chunks) - 1:
                 markup = {"inline_keyboard": [[{"text": t, "callback_data": d}] for t, d in buttons]}
+            elif keyboard and i == len(chunks) - 1:   # the permanent keyboard under the message box
+                markup = {"keyboard": [[{"text": t} for t in row] for row in keyboard],
+                          "is_persistent": True, "resize_keyboard": True}
             msg = self.call("sendMessage", chat_id=chat_id, text=chunk,
                             message_thread_id=thread_id,
                             reply_to_message_id=reply_to if i == 0 else None,
@@ -66,6 +69,16 @@ class Telegram:
                       reply_markup={"inline_keyboard": []})
         except TelegramError:
             pass
+
+    def delete(self, chat_id, message_id):
+        try:
+            self.call("deleteMessage", chat_id=chat_id, message_id=message_id)
+            return True
+        except TelegramError:
+            return False
+
+    def set_commands(self, commands):
+        self.call("setMyCommands", commands=[{"command": c, "description": d} for c, d in commands])
 
     def download(self, file_id, dest):
         info = self.call("getFile", file_id=file_id)

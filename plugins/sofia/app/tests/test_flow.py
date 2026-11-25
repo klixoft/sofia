@@ -747,6 +747,29 @@ class ManualAndTimeoutTest(FlowTest):
             else:
                 self.assertIn("в MRM ничего не сдаю", last["text"])
 
+    def test_a_new_list_replaces_the_old_one_and_the_buttons_are_commands(self):
+        self.sofia.setup_menu()
+        kb = [b for b in self.fake.sent() if "keyboard" in (b.get("reply_markup") or {})]
+        self.assertEqual(len(kb), 1)
+        self.assertEqual(kb[0]["reply_markup"]["keyboard"][0][0]["text"], "📋 Список")
+        self.assertIn("setMyCommands", [m for m, _ in self.fake.calls])
+        self.sofia.setup_menu()   # once per version, not at every start
+        self.assertEqual(len([b for b in self.fake.sent() if "keyboard" in (b.get("reply_markup") or {})]), 1)
+        self.sofia.state["last_poll_ok"] = time.time()
+        self.fake.push(message={"message_id": 50, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/list"})
+        self.sofia.tick(tg_timeout=0)
+        first = list(self.sofia.state["list_messages"])
+        self.assertTrue(first)
+        t = {"id": "kb1", "title": "Topic", "state": "review", "thread_id": 77, "inbox": []}
+        self.sofia.state["tickets"]["kb1"] = t
+        self.fake.push(message={"message_id": 51, "chat": {"id": CHAT}, "from": {"id": USER},
+                                "message_thread_id": 77, "text": "📋 Список"})
+        self.sofia.tick(tg_timeout=0)
+        deleted = [b["message_id"] for m, b in self.fake.calls if m == "deleteMessage"]
+        self.assertEqual(sorted(deleted), sorted([50, 51] + first))   # both requests and the old list
+        self.assertEqual(t["inbox"], [])                               # a button is never feedback
+        self.assertNotEqual(self.sofia.state["list_messages"], first)
+
     def test_timeout_says_where_it_got_and_stays_resumable(self):
         cc = os.path.join(self.tmp, "cc")
         os.environ["CLAUDE_CONFIG_DIR"] = cc
