@@ -67,7 +67,7 @@ KEY_COMMANDS = {KEY_LIST: "/list", KEY_STATUS: "/status", KEY_POLL: "/poll", KEY
                 # the first labels (0.1.28), still on screens that were not refreshed
                 "📋 Список": "/list", "📊 Статус": "/status", "⏸ Пауза": "/pause", "▶️ Продолжить": "/ready",
                 "🔄 Проверить MRM": "/poll", "⚙️ Режим": "/mode"}
-KEYBOARD_VERSION = 2
+KEYBOARD_VERSION = 3
 # answers to commands that replace their previous copy instead of piling up in the chat (2026-11-25)
 REPLACE = {"/list": "list", "/status": "status", "/pause": "control", "/ready": "control", "/resume": "control",
            "/auto": "control", "/manual": "control", "/mode": "control", "/poll": "poll", "/keys": "control",
@@ -662,7 +662,8 @@ class Sofia:
             "🤖 Авторежим — новые тикеты и Rework Needed беру сама. ✋ Ручной режим — присылаю их вам с кнопкой "
             "и запускаю только выбранные.\n"
             "Кнопки паузы и режима — переключатели: на них написано, что произойдёт при нажатии.\n"
-            "🔄 Проверить MRM сейчас — не ждать часовой проверки." % (
+            "🔄 Проверить MRM сейчас — не ждать часовой проверки.\n\n"
+            "⚠️ Не удаляйте это сообщение: кнопки держатся на нём. Пропали — напишите /keys." % (
                 self.mode_label(), ", ⏸ пауза" if self.state.get("paused") else ""),
             ticket, keyboard=self.keyboard_rows())
 
