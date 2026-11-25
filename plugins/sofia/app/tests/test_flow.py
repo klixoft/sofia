@@ -800,6 +800,19 @@ class ManualAndTimeoutTest(FlowTest):
         self.assertFalse(self.sofia.state["paused"])
         self.assertIn(daemon.KEY_PAUSE, rows(self.fake.sent()[-1]))
 
+    def test_the_check_message_and_its_notes_go_away(self):
+        self.fake.push(message={"message_id": 70, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/poll"})
+        self.sofia.tick(tg_timeout=0)
+        checking = list(self.sofia.state["replace"]["poll"])
+        self.spin(lambda: self.sofia.state.get("last_poll_ok"))      # the check ran: «Проверяю MRM.» is gone
+        deleted = lambda: [b["message_id"] for m, b in self.fake.calls if m == "deleteMessage"]
+        self.assertTrue(set(checking) <= set(deleted()))
+        notes = self.sofia.say("Закрыла у себя: X", note="poll_note") + self.sofia.say("Ждут brief: Y", note="poll_note")
+        self.sofia.state["last_poll_ok"] = time.time()
+        self.fake.push(message={"message_id": 71, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/list"})
+        self.sofia.tick(tg_timeout=0)
+        self.assertTrue(set(notes) <= set(deleted()))                # the list replaces the check's notes
+
     def test_timeout_says_where_it_got_and_stays_resumable(self):
         cc = os.path.join(self.tmp, "cc")
         os.environ["CLAUDE_CONFIG_DIR"] = cc

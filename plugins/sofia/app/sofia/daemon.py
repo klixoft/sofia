@@ -70,7 +70,7 @@ KEY_COMMANDS = {KEY_LIST: "/list", KEY_STATUS: "/status", KEY_POLL: "/poll", KEY
 KEYBOARD_VERSION = 2
 # answers to commands that replace their previous copy instead of piling up in the chat (2026-11-25)
 REPLACE = {"/list": "list", "/status": "status", "/pause": "control", "/ready": "control", "/resume": "control",
-           "/auto": "control", "/manual": "control", "/mode": "control", "/poll": "control", "/keys": "control",
+           "/auto": "control", "/manual": "control", "/mode": "control", "/poll": "poll", "/keys": "control",
            "/menu": "control", "/start": "control", "/model": "model"}
 MENU = [("list", "что не запущено"), ("status", "что в работе"), ("pause", "не брать новые"),
         ("ready", "продолжить"), ("poll", "проверить MRM сейчас"), ("restart", "запустить тикет с нуля"),
@@ -95,7 +95,9 @@ class Sofia:
 
     # ---------- telegram helpers ----------
 
-    def say(self, text, ticket=None, buttons=None, silent=False, keyboard=None, replace=None):
+    def say(self, text, ticket=None, buttons=None, silent=False, keyboard=None, replace=None, note=None):
+        """replace=kind: delete the previous message(s) of that kind first. note=kind: keep it with the
+        other messages of that kind, deleted together later (drop())."""
         """Write to a ticket's topic (or to the group itself when ticket is None)."""
         thread = ticket.get("thread_id") if ticket else None
         kind, self.reply_kind = replace or self.reply_kind, None
@@ -123,6 +125,8 @@ class Sofia:
             return []
         if kind:
             self.state["replace"][kind] = ids
+        if note:
+            self.state.setdefault("replace", {}).setdefault(note, []).extend(ids)
         if keyboard and ids:
             self.state["keyboard_msg"] = ids[-1]
         if ticket:
@@ -613,7 +617,7 @@ class Sofia:
         log("poll problem:", text)
         if self.state.get("poll_error") != text:   # say it once, not every hour
             self.state["poll_error"] = text
-            self.say("Не получилось проверить MRM: " + text)
+            self.say("Не получилось проверить MRM: " + text, note="poll_note")
         self.answer_lists("⚠️ MRM сейчас не ответил, список может быть устаревшим.")
 
     def answer_lists(self, note=None):
@@ -626,9 +630,18 @@ class Sofia:
         """A new list replaces the previous one: the old messages are deleted (2026-11-25)."""
         for mid in self.state.pop("list_messages", []):   # kept by 0.1.28
             self.tg.delete(self.chat, mid)
+        self.drop("poll_note")   # what the last MRM check said: the list is the fresher answer
         text, buttons = self.list_text()
         # keyboard=False: the buttons never ride on a message that the next list deletes
         self.say(text + ("\n" + note if note else ""), ticket, buttons=buttons, keyboard=False, replace="list")
+
+    def drop(self, *kinds):
+        """Delete the messages kept under these kinds (one that carried the buttons brings them back)."""
+        for kind in kinds:
+            for mid in self.state.setdefault("replace", {}).pop(kind, []):
+                self.tg.delete(self.chat, mid)
+                if mid == self.state.get("keyboard_msg"):
+                    self.key_pressed = True
 
     def keyboard_rows(self):
         paused = self.state.get("paused")
@@ -663,6 +676,7 @@ class Sofia:
             self.show_keyboard()
 
     def finish_poll(self, exit_code):
+        self.drop("poll", "poll_note")   # «Проверяю MRM.» and the previous check's notes are done with
         out = config.path("runs", "poll.json")
         result = runner.read_result(out)
         answer = (result or {}).get("structured_output") or {}
@@ -742,7 +756,7 @@ class Sofia:
         log("poll: %d tickets, %d new, %d closed" % (len(tickets), len(fresh), len(closed)))
         if closed:
             self.say("Закрыла у себя — в MRM их больше нет на вас (в MRM ничего не меняла):\n"
-                     + "\n".join(t["title"] for t in closed), silent=True)
+                     + "\n".join(t["title"] for t in closed), silent=True, note="poll_note")
         if first and fresh:
             self.say("В MRM уже есть %d тикетов %s. Какие взять в работу? %s"
                      % (len(fresh), self.cfg["mrm_status"],
@@ -755,7 +769,7 @@ class Sofia:
         held = [t for t in fresh if t["state"] == "hold"]
         if held:
             self.say("Новые тикеты ждут brief ready:\n" + "\n".join(
-                "%s — %s" % (self.kind(t)[0], t["title"]) for t in held))
+                "%s — %s" % (self.kind(t)[0], t["title"]) for t in held), note="poll_note")
         self.answer_lists()
 
     def rework_from_mrm(self, t):
