@@ -751,7 +751,8 @@ class ManualAndTimeoutTest(FlowTest):
         self.sofia.setup_menu()
         kb = [b for b in self.fake.sent() if "keyboard" in (b.get("reply_markup") or {})]
         self.assertEqual(len(kb), 1)
-        self.assertEqual(kb[0]["reply_markup"]["keyboard"][0][0]["text"], "📋 Список")
+        from sofia import daemon
+        self.assertEqual(kb[0]["reply_markup"]["keyboard"][0][0]["text"], daemon.KEY_LIST)
         self.assertIn("setMyCommands", [m for m, _ in self.fake.calls])
         self.sofia.setup_menu()   # once per version, not at every start
         self.assertEqual(len([b for b in self.fake.sent() if "keyboard" in (b.get("reply_markup") or {})]), 1)
@@ -763,12 +764,32 @@ class ManualAndTimeoutTest(FlowTest):
         t = {"id": "kb1", "title": "Topic", "state": "review", "thread_id": 77, "inbox": []}
         self.sofia.state["tickets"]["kb1"] = t
         self.fake.push(message={"message_id": 51, "chat": {"id": CHAT}, "from": {"id": USER},
-                                "message_thread_id": 77, "text": "📋 Список"})
+                                "message_thread_id": 77, "text": daemon.KEY_LIST})
         self.sofia.tick(tg_timeout=0)
         deleted = [b["message_id"] for m, b in self.fake.calls if m == "deleteMessage"]
         self.assertEqual(sorted(deleted), sorted([50, 51] + first))   # both requests and the old list
         self.assertEqual(t["inbox"], [])                               # a button is never feedback
         self.assertNotEqual(self.sofia.state["list_messages"], first)
+
+    def test_the_pause_and_mode_buttons_are_switches(self):
+        from sofia import daemon
+        self.sofia.setup_menu()
+        rows = lambda b: [k["text"] for row in b["reply_markup"]["keyboard"] for k in row]
+        first = rows([b for b in self.fake.sent() if "keyboard" in (b.get("reply_markup") or {})][-1])
+        self.assertIn(daemon.KEY_PAUSE, first)
+        self.assertIn(daemon.KEY_MANUAL if not self.sofia.manual() else daemon.KEY_AUTO, first)
+        self.fake.push(message={"message_id": 60, "chat": {"id": CHAT}, "from": {"id": USER}, "text": daemon.KEY_PAUSE})
+        self.sofia.tick(tg_timeout=0)
+        self.assertTrue(self.sofia.state["paused"])
+        self.assertIn(daemon.KEY_UNPAUSE, rows(self.fake.sent()[-1]))       # now it offers to lift the pause
+        self.fake.push(message={"message_id": 61, "chat": {"id": CHAT}, "from": {"id": USER}, "text": daemon.KEY_MANUAL})
+        self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.sofia.cfg["mode"], "manual")
+        self.assertIn(daemon.KEY_AUTO, rows(self.fake.sent()[-1]))
+        self.fake.push(message={"message_id": 62, "chat": {"id": CHAT}, "from": {"id": USER}, "text": daemon.KEY_UNPAUSE})
+        self.sofia.tick(tg_timeout=0)
+        self.assertFalse(self.sofia.state["paused"])
+        self.assertIn(daemon.KEY_PAUSE, rows(self.fake.sent()[-1]))
 
     def test_timeout_says_where_it_got_and_stays_resumable(self):
         cc = os.path.join(self.tmp, "cc")

@@ -57,12 +57,17 @@ NOT_YOURS = re.compile(r"not_yours|aren't this ticket's designer|not this ticket
 # the user's own words that he handles a ticket himself (a session's `manual` is trusted only with them,
 # for a campaign Sofia built: OpenAI Six Nations 2026-11-24, «утверждаю как есть» became «ведёте вы»)
 BY_HAND = re.compile(r"\bсам[аи]?\b|вручную|by hand|myself", re.I)
-# the permanent buttons under the message box: label -> command (2026-11-25, the user asked)
-KEYBOARD = [[("📋 Список", "/list"), ("📊 Статус", "/status")],
-            [("⏸ Пауза", "/pause"), ("▶️ Продолжить", "/ready")],
-            [("🔄 Проверить MRM", "/poll"), ("⚙️ Режим", "/mode")]]
-KEY_COMMANDS = {label: cmd for row in KEYBOARD for label, cmd in row}
-KEYBOARD_VERSION = 1
+# the permanent buttons under the message box (2026-11-25, the user asked). The mode and pause buttons
+# are switches: each shows what pressing it will DO, from the current state.
+KEY_LIST, KEY_STATUS, KEY_POLL = "📋 Тикеты, ещё не взятые", "📊 Что сейчас в работе", "🔄 Проверить MRM сейчас"
+KEY_PAUSE, KEY_UNPAUSE = "⏸ Пауза: новые не брать", "▶️ Снять паузу: снова брать новые"
+KEY_AUTO, KEY_MANUAL = "🤖 Включить авторежим", "✋ Включить ручной режим"
+KEY_COMMANDS = {KEY_LIST: "/list", KEY_STATUS: "/status", KEY_POLL: "/poll", KEY_PAUSE: "/pause",
+                KEY_UNPAUSE: "/ready", KEY_AUTO: "/auto", KEY_MANUAL: "/manual",
+                # the first labels (0.1.28), still on screens that were not refreshed
+                "📋 Список": "/list", "📊 Статус": "/status", "⏸ Пауза": "/pause", "▶️ Продолжить": "/ready",
+                "🔄 Проверить MRM": "/poll", "⚙️ Режим": "/mode"}
+KEYBOARD_VERSION = 2
 MENU = [("list", "что не запущено"), ("status", "что в работе"), ("pause", "не брать новые"),
         ("ready", "продолжить"), ("poll", "проверить MRM сейчас"), ("restart", "запустить тикет с нуля"),
         ("mode", "автоматический или ручной режим"), ("model", "модель координатора"),
@@ -80,6 +85,7 @@ class Sofia:
         self.alerts = {}          # alert text -> when it was last sent
         self.helper_since = {}    # "poll" / "handin:<id>" -> when it started
         self.tg_down_since = None
+        self.key_pressed = False
         self.list_waiting = []    # topics (None = the group) that asked for /list during an MRM check
 
     # ---------- telegram helpers ----------
@@ -87,6 +93,14 @@ class Sofia:
     def say(self, text, ticket=None, buttons=None, silent=False, keyboard=None):
         """Write to a ticket's topic (or to the group itself when ticket is None)."""
         thread = ticket.get("thread_id") if ticket else None
+        if keyboard is None and not buttons:
+            rows = self.keyboard_rows()
+            shown = self.state.get("keyboard_rows")   # None until the buttons were first shown (setup_menu)
+            if shown is not None and (self.key_pressed or rows != shown):   # a switch changed: show it
+                keyboard = rows
+        if keyboard:
+            self.key_pressed = False
+            self.state["keyboard_rows"] = keyboard
         reply_to = None
         if ticket and not thread:
             reply_to = ticket.get("root_message")   # group without topics: keep one reply chain
@@ -130,6 +144,7 @@ class Sofia:
         ticket = self.ticket_of(msg)
         if text in KEY_COMMANDS:   # a permanent button: a command, never feedback for the topic's ticket
             text = KEY_COMMANDS[text]
+            self.key_pressed = True   # the answer carries the buttons as they are now
         if text.startswith("/"):
             if text.split()[0].split("@")[0].lower() == "/list":
                 self.tg.delete(self.chat, msg.get("message_id"))   # the request goes with the old list
@@ -593,13 +608,32 @@ class Sofia:
         for mid in self.state.pop("list_messages", []):
             self.tg.delete(self.chat, mid)
         text, buttons = self.list_text()
-        self.state["list_messages"] = self.say(text + ("\n" + note if note else ""), ticket, buttons=buttons)
+        # keyboard=False: the buttons never ride on a message that the next list deletes
+        self.state["list_messages"] = self.say(text + ("\n" + note if note else ""), ticket, buttons=buttons,
+                                               keyboard=False)
+
+    def keyboard_rows(self):
+        paused = self.state.get("paused")
+        return [[KEY_LIST, KEY_STATUS],
+                [KEY_UNPAUSE if paused else KEY_PAUSE],
+                [KEY_AUTO if self.manual() else KEY_MANUAL],
+                [KEY_POLL]]
 
     def show_keyboard(self, ticket=None):
         self.state["keyboard_version"] = KEYBOARD_VERSION
-        return self.say("Кнопки управления — под полем ввода. Если их не видно, нажмите значок ⌘ / ▦ "
-                        "справа в поле ввода.", ticket,
-                        keyboard=[[label for label, _ in row] for row in KEYBOARD])
+        return self.say(
+            "Кнопки управления — под полем ввода (если их не видно, нажмите значок ▦ в поле ввода).\n\n"
+            "Сейчас: режим %s%s.\n\n"
+            "📋 Тикеты, ещё не взятые — список из MRM, которые я не начинала; нажмите тикет, чтобы взять.\n"
+            "📊 Что сейчас в работе — что собираю, что ждёт вашего ответа, что на проверке.\n"
+            "⏸ Пауза — новые тикеты не беру, начатое доделываю, ваши правки выполняю. "
+            "▶️ Снять паузу — снова беру новые.\n"
+            "🤖 Авторежим — новые тикеты и Rework Needed беру сама. ✋ Ручной режим — присылаю их вам с кнопкой "
+            "и запускаю только выбранные.\n"
+            "Кнопки паузы и режима — переключатели: на них написано, что произойдёт при нажатии.\n"
+            "🔄 Проверить MRM сейчас — не ждать часовой проверки." % (
+                self.mode_label(), ", ⏸ пауза" if self.state.get("paused") else ""),
+            ticket, keyboard=self.keyboard_rows())
 
     def setup_menu(self):
         """Once per version: the "/" command menu and the permanent buttons in the group."""
