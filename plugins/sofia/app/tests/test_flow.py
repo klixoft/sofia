@@ -426,6 +426,14 @@ class RevisionTest(FlowTest):
         n = len(self.claude_calls())
         self.spin(lambda: len(self.claude_calls()) > n and "poll" not in self.sofia.procs)
 
+    def test_an_old_revision_closes_when_mrm_no_longer_lists_the_ticket(self):
+        # McDonalds / Patek 2026-11-25: revisions from days ago kept finished projects in /status
+        old = time.time() - 2 * 86400
+        self.high.update(state="review", revision=True, revision_at=old, last_activity=old, started=old)
+        self.poll([{"ticket_id": "x", "title": "X"}])
+        self.poll([{"ticket_id": "x", "title": "X"}])
+        self.assertEqual(self.state("t-high"), "closed")
+
     def test_revisions_by_hand_after_the_ticket_was_closed(self):
         self.high.update(state="closed", closed_from="approved")   # left MRM's Assigned list
         n = len(self.runs())

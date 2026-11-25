@@ -13,6 +13,9 @@ PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
 IDLE_STATES = ("review", "question", "failed", "approved", "rework")   # rework = revisions wait for a slot
 RESTARTABLE = IDLE_STATES + ("running", "queued")   # taken into work: /restart builds it from scratch
 CLOSABLE = IDLE_STATES + ("queued", "backlog", "hold", "manual")  # closed here when it leaves MRM (never a live run)
+# revisions keep a ticket MRM no longer lists open only while they are fresh: an old one (McDonalds,
+# Patek 2026-11-25) is a finished project, gone from Assigned / Rework Needed / Sent but needs revision
+REVISION_KEEP_SECONDS = 24 * 3600
 CLOSE_AFTER_MISSES = 2   # MRM polls in a row without the ticket before it is closed (one bad poll is not enough)
 HELPER_TIMEOUT = 600     # an MRM poll or hand-in that runs this long is stuck
 LIST_FRESH = 60          # /list answers at once when MRM was checked this recently
@@ -208,6 +211,7 @@ class Sofia:
     def open_revision(self, t):
         """Back into work for revisions; it stays open (never auto-closed) until it is approved."""
         t["revision"] = True
+        t["revision_at"] = time.time()
         for key in ("closed_from", "closed_at", "missed", "handed_in", "status_only"):
             t.pop(key, None)
         if t["id"] not in self.procs and t["state"] in ("approved", "closed", "review", "failed"):
@@ -744,7 +748,9 @@ class Sofia:
             t["listed"] = t["id"] in listed   # still Assigned (or Rework Needed) to you in MRM
             if tickets and t["id"] not in rework:   # an empty answer may be an MRM hiccup
                 t.pop("in_rework", None)
-            if t["listed"] or t.get("revision"):
+            fresh_revision = t.get("revision") and time.time() - max(
+                t.get("revision_at") or 0, t.get("last_activity") or 0, t.get("started") or 0) < REVISION_KEEP_SECONDS
+            if t["listed"] or fresh_revision:
                 t.pop("missed", None)
             elif tickets and t["state"] in CLOSABLE and t["id"] not in self.procs:
                 # an empty answer may be an MRM hiccup, so it never counts as a miss
