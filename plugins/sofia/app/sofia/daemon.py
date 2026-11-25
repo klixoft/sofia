@@ -68,6 +68,10 @@ KEY_COMMANDS = {KEY_LIST: "/list", KEY_STATUS: "/status", KEY_POLL: "/poll", KEY
                 "📋 Список": "/list", "📊 Статус": "/status", "⏸ Пауза": "/pause", "▶️ Продолжить": "/ready",
                 "🔄 Проверить MRM": "/poll", "⚙️ Режим": "/mode"}
 KEYBOARD_VERSION = 2
+# answers to commands that replace their previous copy instead of piling up in the chat (2026-11-25)
+REPLACE = {"/list": "list", "/status": "status", "/pause": "control", "/ready": "control", "/resume": "control",
+           "/auto": "control", "/manual": "control", "/mode": "control", "/poll": "control", "/keys": "control",
+           "/menu": "control", "/start": "control", "/model": "model"}
 MENU = [("list", "что не запущено"), ("status", "что в работе"), ("pause", "не брать новые"),
         ("ready", "продолжить"), ("poll", "проверить MRM сейчас"), ("restart", "запустить тикет с нуля"),
         ("mode", "автоматический или ручной режим"), ("model", "модель координатора"),
@@ -86,13 +90,20 @@ class Sofia:
         self.helper_since = {}    # "poll" / "handin:<id>" -> when it started
         self.tg_down_since = None
         self.key_pressed = False
+        self.reply_kind = None    # the command being answered: its answer replaces the previous one
         self.list_waiting = []    # topics (None = the group) that asked for /list during an MRM check
 
     # ---------- telegram helpers ----------
 
-    def say(self, text, ticket=None, buttons=None, silent=False, keyboard=None):
+    def say(self, text, ticket=None, buttons=None, silent=False, keyboard=None, replace=None):
         """Write to a ticket's topic (or to the group itself when ticket is None)."""
         thread = ticket.get("thread_id") if ticket else None
+        kind, self.reply_kind = replace or self.reply_kind, None
+        old = self.state.setdefault("replace", {}).pop(kind, []) if kind else []
+        for mid in old:   # the previous answer of this kind goes
+            self.tg.delete(self.chat, mid)
+            if mid == self.state.get("keyboard_msg"):
+                self.key_pressed = True   # it carried the buttons: the new answer brings them back
         if keyboard is None and not buttons:
             rows = self.keyboard_rows()
             shown = self.state.get("keyboard_rows")   # None until the buttons were first shown (setup_menu)
@@ -110,6 +121,10 @@ class Sofia:
         except TelegramError as e:
             log("telegram send failed:", e)
             return []
+        if kind:
+            self.state["replace"][kind] = ids
+        if keyboard and ids:
+            self.state["keyboard_msg"] = ids[-1]
         if ticket:
             for mid in ids:
                 self.state["messages"][str(mid)] = ticket["id"]
@@ -146,10 +161,14 @@ class Sofia:
             text = KEY_COMMANDS[text]
             self.key_pressed = True   # the answer carries the buttons as they are now
         if text.startswith("/"):
-            if text.split()[0].split("@")[0].lower() == "/list":
-                self.tg.delete(self.chat, msg.get("message_id"))   # the request goes with the old list
             words = text.split()
-            return self.on_command(words[0].split("@")[0].lower(), ticket, " ".join(words[1:]))
+            cmd = words[0].split("@")[0].lower()
+            self.tg.delete(self.chat, msg.get("message_id"))   # commands and button presses do not pile up
+            self.reply_kind = REPLACE.get(cmd)
+            try:
+                return self.on_command(cmd, ticket, " ".join(words[1:]))
+            finally:
+                self.reply_kind = None
         if not ticket:
             return self.general_message(msg, text)
         feedback = self.message_to_text(msg, text, ticket)
@@ -605,12 +624,11 @@ class Sofia:
 
     def send_list(self, ticket=None, note=None):
         """A new list replaces the previous one: the old messages are deleted (2026-11-25)."""
-        for mid in self.state.pop("list_messages", []):
+        for mid in self.state.pop("list_messages", []):   # kept by 0.1.28
             self.tg.delete(self.chat, mid)
         text, buttons = self.list_text()
         # keyboard=False: the buttons never ride on a message that the next list deletes
-        self.state["list_messages"] = self.say(text + ("\n" + note if note else ""), ticket, buttons=buttons,
-                                               keyboard=False)
+        self.say(text + ("\n" + note if note else ""), ticket, buttons=buttons, keyboard=False, replace="list")
 
     def keyboard_rows(self):
         paused = self.state.get("paused")

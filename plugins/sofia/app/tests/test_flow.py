@@ -759,7 +759,7 @@ class ManualAndTimeoutTest(FlowTest):
         self.sofia.state["last_poll_ok"] = time.time()
         self.fake.push(message={"message_id": 50, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/list"})
         self.sofia.tick(tg_timeout=0)
-        first = list(self.sofia.state["list_messages"])
+        first = list(self.sofia.state["replace"]["list"])
         self.assertTrue(first)
         t = {"id": "kb1", "title": "Topic", "state": "review", "thread_id": 77, "inbox": []}
         self.sofia.state["tickets"]["kb1"] = t
@@ -769,7 +769,16 @@ class ManualAndTimeoutTest(FlowTest):
         deleted = [b["message_id"] for m, b in self.fake.calls if m == "deleteMessage"]
         self.assertEqual(sorted(deleted), sorted([50, 51] + first))   # both requests and the old list
         self.assertEqual(t["inbox"], [])                               # a button is never feedback
-        self.assertNotEqual(self.sofia.state["list_messages"], first)
+        self.assertNotEqual(self.sofia.state["replace"]["list"], first)
+        # /status (typed or the button) replaces its previous answer too
+        self.fake.push(message={"message_id": 52, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/status"})
+        self.sofia.tick(tg_timeout=0)
+        status1 = list(self.sofia.state["replace"]["status"])
+        self.fake.push(message={"message_id": 53, "chat": {"id": CHAT}, "from": {"id": USER}, "text": daemon.KEY_STATUS})
+        self.sofia.tick(tg_timeout=0)
+        deleted = [b["message_id"] for m, b in self.fake.calls if m == "deleteMessage"]
+        self.assertTrue(set([52, 53] + status1) <= set(deleted))
+        self.assertNotIn(self.sofia.state["replace"]["status"][0], deleted)
 
     def test_the_pause_and_mode_buttons_are_switches(self):
         from sofia import daemon
