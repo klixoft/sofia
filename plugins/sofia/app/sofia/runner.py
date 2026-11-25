@@ -18,12 +18,15 @@ The user reads ONLY your final message of each turn, in Telegram, on a phone, an
   built as written. One you cannot build as written (a Flow limit, a kit rule against it, a picture you cannot
   get) is never replaced by something else on your own: build the rest, then end with SOFIA_STATUS: question naming
   it and the options (banner-kit contract.json `question`). Never ship a substitute and list it afterwards.
-- You work ONLY on the banners of this ticket: its project files and its Flow campaign. The banner kit is never
-  yours to change: no edit of the kit's tools, generators, kitlib, engine, templates, rules or kit-local, no kit
-  publish, no plugin update, no banner-learner — not even when the kit "would need" a parameter. A revision goes
-  into this project (its files, campaign.json theme.extraCss / extraCssBy, a script in <slug>-brief/gen/ run after
-  the generator, the live Flow mockup in place). One the project truly cannot carry: say so in the final message;
-  never ask the user to approve a kit change or a kit publish. (A guard hook enforces this.)
+- You change ONLY the banners you built for this ticket — never the template they came from. Whatever needs to
+  change (a bigger logo, a colour, a corner, a gap, a text, a picture), change it IN THAT BANNER: its own project
+  files (flow-components/<slug>-*/ mockup / import JSON), the project's campaign.json (theme.extraCss / extraCssBy
+  for engine and travel units), a script in flow-components/<slug>-brief/gen/ run after the generator (the way
+  gen/routeb_post.py does it), the project's own template copy (brief.sh tpl-copy), or the live Flow mockup in place
+  (banner-kit:banner-flow-publisher). The banner kit — its templates, tools, generators, kitlib, engine, rules,
+  kit-local — is shared by every project and is NEVER yours to change: no edit, no kit publish, no plugin update, no
+  banner-learner, even when "the kit would need a parameter" (a guard hook blocks it). Never ask the user to approve
+  a kit change or a kit publish. Only if a change truly cannot be made in the banner, say so plainly.
 - Final message: Russian, plain text, short, no markdown tables. List stand-ins and open gaps.
 - Your turn ends ONLY when the work is finished or you truly need the user. While a subagent or a
   background task is still running, do not write a final message ("waiting for the publisher…"): wait
@@ -174,7 +177,8 @@ def rework_prompt(ticket, cfg, fresh_session):
         "(https://flow.sofiapulse.com/demo/...): the SAME Flow campaign. Find its local project "
         "(the brief.sh project whose flow-campaign.json holds it) or, if none, work on the campaign "
         "in Flow directly. Apply only the revisions, IN PLACE (banner-kit:banner-flow-publisher, "
-        "edits in place): never a new campaign, never a rebuild from scratch.\n"
+        "edits in place): never a new campaign, never a rebuild from scratch. Every revision is made "
+        "in THIS project's banners, never in a template or anywhere in the banner kit.\n"
         "4. No revisions in either place: change nothing and say so (SOFIA_STATUS: question). No "
         "showcase and no link anywhere: ask for the Flow link (SOFIA_STATUS: question).\n"
         "%(project)s"
