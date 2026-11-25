@@ -67,7 +67,7 @@ KEY_COMMANDS = {KEY_LIST: "/list", KEY_STATUS: "/status", KEY_POLL: "/poll", KEY
                 # the first labels (0.1.28), still on screens that were not refreshed
                 "📋 Список": "/list", "📊 Статус": "/status", "⏸ Пауза": "/pause", "▶️ Продолжить": "/ready",
                 "🔄 Проверить MRM": "/poll", "⚙️ Режим": "/mode"}
-KEYBOARD_VERSION = 3
+KEYBOARD_VERSION = 4
 # answers to commands that replace their previous copy instead of piling up in the chat (2026-11-25)
 REPLACE = {"/list": "list", "/status": "status", "/pause": "control", "/ready": "control", "/resume": "control",
            "/auto": "control", "/manual": "control", "/mode": "control", "/poll": "poll", "/keys": "control",
@@ -102,10 +102,8 @@ class Sofia:
         thread = ticket.get("thread_id") if ticket else None
         kind, self.reply_kind = replace or self.reply_kind, None
         old = self.state.setdefault("replace", {}).pop(kind, []) if kind else []
-        for mid in old:   # the previous answer of this kind goes
-            self.tg.delete(self.chat, mid)
-            if mid == self.state.get("keyboard_msg"):
-                self.key_pressed = True   # it carried the buttons: the new answer brings them back
+        if self.state.get("keyboard_msg") in old:
+            self.key_pressed = True   # it carries the buttons: the new answer brings them first
         if keyboard is None and not buttons:
             rows = self.keyboard_rows()
             shown = self.state.get("keyboard_rows")   # None until the buttons were first shown (setup_menu)
@@ -129,6 +127,10 @@ class Sofia:
             self.state.setdefault("replace", {}).setdefault(note, []).extend(ids)
         if keyboard and ids:
             self.state["keyboard_msg"] = ids[-1]
+        for mid in old:   # the previous answer of this kind goes AFTER the new one is there, so the
+            # buttons move to the new message and never disappear (2026-11-25)
+            if mid != self.state.get("keyboard_msg"):
+                self.tg.delete(self.chat, mid)
         if ticket:
             for mid in ids:
                 self.state["messages"][str(mid)] = ticket["id"]
@@ -636,12 +638,12 @@ class Sofia:
         self.say(text + ("\n" + note if note else ""), ticket, buttons=buttons, keyboard=False, replace="list")
 
     def drop(self, *kinds):
-        """Delete the messages kept under these kinds (one that carried the buttons brings them back)."""
+        """Delete the messages kept under these kinds, except the one the buttons live on («Проверяю MRM»
+        carried them and its deletion took them away, 2026-11-25)."""
         for kind in kinds:
             for mid in self.state.setdefault("replace", {}).pop(kind, []):
-                self.tg.delete(self.chat, mid)
-                if mid == self.state.get("keyboard_msg"):
-                    self.key_pressed = True
+                if mid != self.state.get("keyboard_msg"):   # the buttons live on it: it stays
+                    self.tg.delete(self.chat, mid)
 
     def keyboard_rows(self):
         paused = self.state.get("paused")

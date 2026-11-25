@@ -807,6 +807,16 @@ class ManualAndTimeoutTest(FlowTest):
         self.spin(lambda: self.sofia.state.get("last_poll_ok"))      # the check ran: «Проверяю MRM.» is gone
         deleted = lambda: [b["message_id"] for m, b in self.fake.calls if m == "deleteMessage"]
         self.assertTrue(set(checking) <= set(deleted()))
+        # pressed as a button, «Проверяю MRM.» carries the buttons: then it stays
+        from sofia import daemon
+        self.sofia.state["keyboard_rows"] = self.sofia.keyboard_rows()
+        self.fake.push(message={"message_id": 72, "chat": {"id": CHAT}, "from": {"id": USER}, "text": daemon.KEY_POLL})
+        self.sofia.tick(tg_timeout=0)
+        carrier = self.sofia.state["keyboard_msg"]
+        self.assertEqual(self.sofia.state["replace"]["poll"], [carrier])
+        self.sofia.state["last_poll_ok"] = 0
+        self.spin(lambda: self.sofia.state.get("last_poll_ok"))
+        self.assertNotIn(carrier, deleted())
         notes = self.sofia.say("Закрыла у себя: X", note="poll_note") + self.sofia.say("Ждут brief: Y", note="poll_note")
         self.sofia.state["last_poll_ok"] = time.time()
         self.fake.push(message={"message_id": 71, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/list"})
