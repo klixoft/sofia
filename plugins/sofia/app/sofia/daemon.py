@@ -549,6 +549,9 @@ class Sofia:
             t["link_in_mrm"] = t.get("link")
         if answer.get("link_added") and answer.get("status_set"):
             t["handed_in"] = time.time()
+            # she moved it out of Rework Needed herself: the next Rework Needed is a NEW round (BRP
+            # 2026-11-26: an empty MRM answer in between kept the flag and the new revisions were missed)
+            t.pop("in_rework", None)
             log("handed in", t["title"])
             return self.say("В MRM готово: %sстатус %s." % (
                 "кампания та же, ссылку не трогала, " if only else "ссылка в Deliverables, ",

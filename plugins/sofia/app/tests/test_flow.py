@@ -495,6 +495,13 @@ class RevisionTest(FlowTest):
         self.poll([{"ticket_id": "x", "title": "X"}])        # now in Waiting Review
         self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
         self.spin(lambda: len(self.runs()) == n + 2)       # a second round of revisions starts again
+        # BRP 2026-11-26: handed in, then an EMPTY MRM answer, then Rework Needed again: a third round
+        self.spin(lambda: self.state("t-high") == "review")
+        self.fake.push(callback_query={"id": "c6", "from": {"id": USER}, "data": "ap:t-high", "message": {"message_id": 6}})
+        self.spin(lambda: self.high.get("handed_in") and not self.high.get("in_rework"))
+        self.poll([])                                      # nothing on you (an empty answer is not trusted)
+        self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
+        self.spin(lambda: len(self.runs()) == n + 3)
 
     def test_old_session_gone_starts_a_new_revision_session(self):
         from sofia import runner
