@@ -323,7 +323,8 @@ class Sofia:
             return None
         if cmd == "/poll":
             self.state["last_poll"] = 0
-            return self.say("Проверяю MRM.", ticket)
+            self.state["poll_asked"] = {"ticket": ticket["id"] if ticket else None}   # answered with the result
+            return self.say("Проверяю MRM…", ticket)
         if cmd == "/restart":
             if ticket:
                 return self.restart(ticket)
@@ -619,8 +620,37 @@ class Sofia:
         except OSError as e:
             self.poll_problem("не могу запустить Claude Code: %s" % e)
 
+    def asked_poll(self):
+        """-> (asked, the topic it was asked in) for a check the user asked for with /poll."""
+        asked = self.state.pop("poll_asked", None)
+        return asked is not None, (self.state["tickets"].get(asked["ticket"]) if asked and asked.get("ticket") else None)
+
+    def poll_answer(self, fresh):
+        """The user pressed «Проверить MRM»: the result replaces «Проверяю MRM…» — never silence
+        (2026-11-26: two «Проверяю MRM.» and nothing after them)."""
+        asked, ticket = self.asked_poll()
+        if not asked:
+            return self.drop("poll")
+        mine = sorted([t for t in self.state["tickets"].values() if t.get("listed") and t["state"] != "closed"],
+                      key=self.order)
+        label = {"running": "в работе", "backlog": "не взят", "hold": "ждёт brief ready", "queued": "в очереди"}
+        lines = ["✅ MRM проверен в %s. %s" % (time.strftime("%H:%M"),
+                 "Новых тикетов: %d (выше)." % len(fresh) if fresh else "Новых тикетов нет.")]
+        if mine:
+            lines.append("На вас в MRM (Assigned / Rework Needed): %d" % len(mine))
+            lines.extend("· %s — %s" % (t["title"], self.rework_label(t) if t.get("in_rework") else
+                                        label.get(t["state"]) or self.rework_label(t)) for t in mine)
+        else:
+            lines.append("На вас в MRM сейчас нет тикетов в Assigned и Rework Needed.")
+        self.say("\n".join(lines), ticket, replace="poll")
+
     def poll_problem(self, text):
         log("poll problem:", text)
+        asked, ticket = self.asked_poll()
+        if asked:
+            self.state["poll_error"] = text
+            self.say("⚠️ Не получилось проверить MRM: " + text, ticket, replace="poll")
+            return self.answer_lists("⚠️ MRM сейчас не ответил, список может быть устаревшим.")
         if self.state.get("poll_error") != text:   # say it once, not every hour
             self.state["poll_error"] = text
             self.say("Не получилось проверить MRM: " + text, note="poll_note")
@@ -683,7 +713,7 @@ class Sofia:
             self.show_keyboard()
 
     def finish_poll(self, exit_code):
-        self.drop("poll", "poll_note")   # «Проверяю MRM.» and the previous check's notes are done with
+        self.drop("poll_note")   # the previous check's notes are done with
         out = config.path("runs", "poll.json")
         result = runner.read_result(out)
         answer = (result or {}).get("structured_output") or {}
@@ -779,6 +809,7 @@ class Sofia:
         if held:
             self.say("Новые тикеты ждут brief ready:\n" + "\n".join(
                 "%s — %s" % (self.kind(t)[0], t["title"]) for t in held), note="poll_note")
+        self.poll_answer(fresh)
         self.answer_lists()
 
     def rework_from_mrm(self, t):
