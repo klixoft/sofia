@@ -62,15 +62,19 @@ NOT_YOURS = re.compile(r"not_yours|aren't this ticket's designer|not this ticket
 BY_HAND = re.compile(r"\bсам[аи]?\b|вручную|by hand|myself", re.I)
 # the permanent buttons under the message box (2026-11-25, the user asked). The mode and pause buttons
 # are switches: each shows what pressing it will DO, from the current state.
-KEY_LIST, KEY_STATUS, KEY_POLL = "📋 Тикеты, ещё не взятые", "📊 Что сейчас в работе", "🔄 Проверить MRM сейчас"
+# One button for tickets, work and MRM (2026-11-26, the user asked): it checks MRM and shows everything
+# in one message, with the ticket buttons under it.
+KEY_ALL = "📋 Тикеты и работа (обновить MRM)"
 KEY_PAUSE, KEY_UNPAUSE = "⏸ Пауза: новые не брать", "▶️ Снять паузу: снова брать новые"
 KEY_AUTO, KEY_MANUAL = "🤖 Включить авторежим", "✋ Включить ручной режим"
-KEY_COMMANDS = {KEY_LIST: "/list", KEY_STATUS: "/status", KEY_POLL: "/poll", KEY_PAUSE: "/pause",
-                KEY_UNPAUSE: "/ready", KEY_AUTO: "/auto", KEY_MANUAL: "/manual",
-                # the first labels (0.1.28), still on screens that were not refreshed
-                "📋 Список": "/list", "📊 Статус": "/status", "⏸ Пауза": "/pause", "▶️ Продолжить": "/ready",
-                "🔄 Проверить MRM": "/poll", "⚙️ Режим": "/mode"}
-KEYBOARD_VERSION = 4
+KEY_COMMANDS = {KEY_ALL: "/list", KEY_PAUSE: "/pause", KEY_UNPAUSE: "/ready", KEY_AUTO: "/auto",
+                KEY_MANUAL: "/manual",
+                # earlier labels, still on screens that were not refreshed
+                "📋 Тикеты, ещё не взятые": "/list", "📊 Что сейчас в работе": "/list",
+                "🔄 Проверить MRM сейчас": "/list",
+                "📋 Список": "/list", "📊 Статус": "/list", "⏸ Пауза": "/pause", "▶️ Продолжить": "/ready",
+                "🔄 Проверить MRM": "/list", "⚙️ Режим": "/mode"}
+KEYBOARD_VERSION = 5
 # answers to commands that replace their previous copy instead of piling up in the chat (2026-11-25)
 REPLACE = {"/list": "list", "/status": "status", "/pause": "control", "/ready": "control", "/resume": "control",
            "/auto": "control", "/manual": "control", "/mode": "control", "/poll": "poll", "/keys": "control",
@@ -314,13 +318,15 @@ class Sofia:
             return self.say("Продолжаю брать тикеты." + (
                 "\nВозвращаю в работу остановленные лимитом: %d." % len(back) if back else ""), ticket)
         if cmd == "/list":
+            self.key_pressed = False   # the buttons do not change: they stay where they are
             if time.time() - self.state.get("last_poll_ok", 0) < LIST_FRESH:
                 return self.send_list(ticket)
             if ticket not in self.list_waiting:
                 self.list_waiting.append(ticket)   # answered when MRM has been checked
             if "poll" not in self.procs:
                 self.start_poll()
-            return None
+            # the overview replaces this note when MRM has answered
+            return self.say("🔄 Обновляю из MRM…", ticket, keyboard=False)
         if cmd == "/poll":
             self.state["last_poll"] = 0
             self.state["poll_asked"] = {"ticket": ticket["id"] if ticket else None}   # answered with the result
@@ -670,9 +676,35 @@ class Sofia:
         for mid in self.state.pop("list_messages", []):   # kept by 0.1.28
             self.tg.delete(self.chat, mid)
         self.drop("poll_note")   # what the last MRM check said: the list is the fresher answer
-        text, buttons = self.list_text()
+        text, buttons = self.overview()
         # keyboard=False: the buttons never ride on a message that the next list deletes
         self.say(text + ("\n" + note if note else ""), ticket, buttons=buttons, keyboard=False, replace="list")
+
+    def overview(self):
+        """Everything in one message (2026-11-26): pause and mode, what is being built, what waits for the
+        user, then the tickets not started (with their buttons) and Rework Needed."""
+        tickets = list(self.state["tickets"].values())
+        lines = [("⏸ Пауза: новые тикеты не беру" if self.state["paused"] else "▶ Работаю") +
+                 " · режим " + self.mode_label()]
+        now = time.time()
+        for key, label in (("running", "🔨 Собираю"), ("question", "❓ Жду вашего ответа"),
+                           ("review", "👀 На проверке у вас"), ("failed", "❌ С ошибкой")):
+            group = sorted([t for t in tickets if t["state"] == key and not t.get("in_rework")], key=self.order)
+            if not group:
+                continue
+            lines.append("")
+            lines.append("%s (%d):" % (label, len(group)))
+            for t in group:
+                extra = ""
+                if key == "running":
+                    extra = " — идёт %d мин" % ((now - t.get("started", now)) / 60)
+                lines.append("· %s%s" % (t["title"], extra))
+        if not any(t["state"] == "running" for t in tickets):
+            lines.append("Сейчас ничего не собираю.")
+        text, buttons = self.list_text()
+        # pause and mode are already on the first line
+        text = "\n".join(l for l in text.split("\n") if not l.startswith(("✋ Ручной режим:", "⏸ Пауза:")))
+        return "\n".join(lines) + "\n\n" + text, buttons
 
     def drop(self, *kinds):
         """Delete the messages kept under these kinds, except the one the buttons live on («Проверяю MRM»
@@ -684,24 +716,23 @@ class Sofia:
 
     def keyboard_rows(self):
         paused = self.state.get("paused")
-        return [[KEY_LIST, KEY_STATUS],
+        return [[KEY_ALL],
                 [KEY_UNPAUSE if paused else KEY_PAUSE],
-                [KEY_AUTO if self.manual() else KEY_MANUAL],
-                [KEY_POLL]]
+                [KEY_AUTO if self.manual() else KEY_MANUAL]]
 
     def show_keyboard(self, ticket=None):
         self.state["keyboard_version"] = KEYBOARD_VERSION
         return self.say(
             "Кнопки управления — под полем ввода (если их не видно, нажмите значок ▦ в поле ввода).\n\n"
             "Сейчас: режим %s%s.\n\n"
-            "📋 Тикеты, ещё не взятые — список из MRM, которые я не начинала; нажмите тикет, чтобы взять.\n"
-            "📊 Что сейчас в работе — что собираю, что ждёт вашего ответа, что на проверке.\n"
+            "📋 Тикеты и работа — проверяю MRM и показываю всё одним сообщением: что собираю, что ждёт "
+            "вашего ответа, что на проверке, какие тикеты ещё не взяты (с кнопками, чтобы взять) и что вернулось "
+            "на правки. Новое сообщение заменяет прежнее.\n"
             "⏸ Пауза — новые тикеты не беру, начатое доделываю, ваши правки выполняю. "
             "▶️ Снять паузу — снова беру новые.\n"
             "🤖 Авторежим — новые тикеты и Rework Needed беру сама. ✋ Ручной режим — присылаю их вам с кнопкой "
             "и запускаю только выбранные.\n"
-            "Кнопки паузы и режима — переключатели: на них написано, что произойдёт при нажатии.\n"
-            "🔄 Проверить MRM сейчас — не ждать часовой проверки.\n\n"
+            "Кнопки паузы и режима — переключатели: на них написано, что произойдёт при нажатии.\n\n"
             "⚠️ Не удаляйте это сообщение: кнопки держатся на нём. Пропали — напишите /keys." % (
                 self.mode_label(), ", ⏸ пауза" if self.state.get("paused") else ""),
             ticket, keyboard=self.keyboard_rows())

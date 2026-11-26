@@ -255,7 +255,7 @@ class FlowTest(unittest.TestCase):
     def test_list_checks_mrm_first(self):
         self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
         polls = lambda: len([c for c in self.claude_calls() if "list_tickets" in c["args"][1]])
-        lists = lambda: [m for m in self.fake.sent() if m["text"].startswith("Не запущены")]
+        lists = lambda: [m for m in self.fake.sent() if "Не запущены" in m["text"]]
         # MRM changed since Sofia looked: one ticket left Assigned
         self.sofia.state["last_poll_ok"] = time.time() - 600
         self.set_tickets([{"ticket_id": "t-high", "title": "High Brand", "priority": "high"}])
@@ -265,6 +265,8 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(polls(), before + 1)
         self.assertIn("Не запущены (1), MRM проверен в", lists()[-1]["text"])
         self.assertNotIn("Low Brand", lists()[-1]["text"])
+        self.assertIn("▶ Работаю · режим", lists()[-1]["text"])          # one message: work + tickets
+        self.assertTrue(any("Обновляю из MRM" in m["text"] for m in self.fake.sent()))
         # asked again right away: answers at once, MRM is not asked twice
         self.fake.push(message={"message_id": 951, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/list"})
         self.spin(lambda: len(lists()) == 2)
@@ -767,7 +769,7 @@ class ManualAndTimeoutTest(FlowTest):
         kb = [b for b in self.fake.sent() if "keyboard" in (b.get("reply_markup") or {})]
         self.assertEqual(len(kb), 1)
         from sofia import daemon
-        self.assertEqual(kb[0]["reply_markup"]["keyboard"][0][0]["text"], daemon.KEY_LIST)
+        self.assertEqual(kb[0]["reply_markup"]["keyboard"][0][0]["text"], daemon.KEY_ALL)
         self.assertIn("setMyCommands", [m for m, _ in self.fake.calls])
         self.sofia.setup_menu()   # once per version, not at every start
         self.assertEqual(len([b for b in self.fake.sent() if "keyboard" in (b.get("reply_markup") or {})]), 1)
@@ -779,7 +781,7 @@ class ManualAndTimeoutTest(FlowTest):
         t = {"id": "kb1", "title": "Topic", "state": "review", "thread_id": 77, "inbox": []}
         self.sofia.state["tickets"]["kb1"] = t
         self.fake.push(message={"message_id": 51, "chat": {"id": CHAT}, "from": {"id": USER},
-                                "message_thread_id": 77, "text": daemon.KEY_LIST})
+                                "message_thread_id": 77, "text": daemon.KEY_ALL})
         self.sofia.tick(tg_timeout=0)
         deleted = [b["message_id"] for m, b in self.fake.calls if m == "deleteMessage"]
         self.assertEqual(sorted(deleted), sorted([50, 51] + first))   # both requests and the old list
@@ -789,7 +791,7 @@ class ManualAndTimeoutTest(FlowTest):
         self.fake.push(message={"message_id": 52, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/status"})
         self.sofia.tick(tg_timeout=0)
         status1 = list(self.sofia.state["replace"]["status"])
-        self.fake.push(message={"message_id": 53, "chat": {"id": CHAT}, "from": {"id": USER}, "text": daemon.KEY_STATUS})
+        self.fake.push(message={"message_id": 53, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/status"})
         self.sofia.tick(tg_timeout=0)
         deleted = [b["message_id"] for m, b in self.fake.calls if m == "deleteMessage"]
         self.assertTrue(set([52, 53] + status1) <= set(deleted))
@@ -828,7 +830,8 @@ class ManualAndTimeoutTest(FlowTest):
         # pressed as a button, «Проверяю MRM…» carries the buttons: the answer takes them over
         from sofia import daemon
         self.sofia.state["keyboard_rows"] = self.sofia.keyboard_rows()
-        self.fake.push(message={"message_id": 72, "chat": {"id": CHAT}, "from": {"id": USER}, "text": daemon.KEY_POLL})
+        self.fake.push(message={"message_id": 72, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/poll"})
+        self.sofia.key_pressed = True   # as after a switch: «Проверяю MRM…» carries the buttons
         self.sofia.tick(tg_timeout=0)
         carrier = self.sofia.state["keyboard_msg"]
         self.assertEqual(self.sofia.state["replace"]["poll"], [carrier])
