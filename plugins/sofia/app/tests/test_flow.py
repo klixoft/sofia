@@ -103,8 +103,9 @@ class FlowTest(unittest.TestCase):
         self.spin(lambda: self.state("t-high") == "review")
         builds = [c for c in self.claude_calls() if "--json-schema" not in c["args"]]
         self.assertIn('/banner-kit:banner-brief MRM ticket "High Brand"', builds[0]["args"][1])
-        self.assertIn("`source_brief`", builds[0]["args"][1])      # the client's original brief
-        self.assertIn("`source_links`", builds[0]["args"][1])      # with all its links
+        # Sofia only relays (2026-11-30): where the brief is and how to build is banner-kit's mrm-ticket.md
+        self.assertIn("references/mrm-ticket.md", builds[0]["args"][1])
+        self.assertIn("priority high", builds[0]["args"][1])
         self.assertEqual(builds[0]["cwd"], os.path.realpath(self.tmp))
         self.spin(lambda: self.state("t-low") == "review")
         high = tickets["t-high"]
@@ -444,8 +445,8 @@ class RevisionTest(FlowTest):
         self.spin(lambda: len(self.runs()) > n and self.state("t-high") == "review")
         run = self.runs()[-1]
         self.assertEqual(run[run.index("--resume") + 1], self.high["session_id"])   # the same session
-        self.assertIn("REVISIONS", run[1])
-        self.assertIn("SAME Flow campaign", run[1])
+        self.assertIn("already delivered", run[1])
+        self.assertIn("after delivery", run[1])
         self.assertIn("https://flow.example/c/1", run[1])
         self.assertIn("логотип крупнее", run[1])
         self.assertTrue(any("Приняла правки" in m["text"] for m in self.fake.sent()))
@@ -475,7 +476,7 @@ class RevisionTest(FlowTest):
         self.fake.push(callback_query={"id": "c4", "from": {"id": USER}, "data": "rv:t-high", "message": {"message_id": 9}})
         self.spin(lambda: len(self.runs()) > n and self.state("t-high") == "review")
         self.assertIn("Правки по High", self.runs()[-1][1])
-        self.assertIn("REVISIONS", self.runs()[-1][1])
+        self.assertIn("already delivered", self.runs()[-1][1])
 
     def test_rework_needed_in_mrm_starts_revisions_from_the_brief(self):
         n = len(self.runs())
@@ -484,9 +485,8 @@ class RevisionTest(FlowTest):
         run = self.runs()[-1]
         self.assertIn("--resume", run)
         self.assertIn("back in Rework Needed", run[1])
-        self.assertIn("download the CURRENT version", run[1])
-        self.assertIn("COMMENTS on the showcase", run[1])
-        self.assertIn("The campaign to edit is https://flow.example/c/1", run[1])
+        self.assertIn("mrm-ticket.md § Revisions", run[1])
+        self.assertIn("delivered campaign https://flow.example/c/1", run[1])
         self.assertTrue(any("вернулся в Rework Needed" in m["text"] for m in self.fake.sent()))
         poll = [c["args"] for c in self.claude_calls() if "--json-schema" in c["args"]][-1][1]
         self.assertIn("status='Rework Needed'", poll)
@@ -523,10 +523,9 @@ class RevisionTest(FlowTest):
         self.spin(lambda: len(self.runs()) > n and t["state"] == "review")
         run = self.runs()[-1][1]
         self.assertIn("Revisions for an existing project", run)
-        self.assertIn("presentation_summary", run)
-        self.assertIn("showcase <slug> --since", run)
-        self.assertIn("demo_url", run)
-        self.assertIn("get_brief", run)
+        # Sofia only relays (2026-11-30): HOW to find the revisions is banner-kit's mrm-ticket.md
+        self.assertIn("references/mrm-ticket.md § Revisions", run)
+        self.assertIn("Rework Needed", run)
         self.assertEqual(run.count("MRM ticket "), 1)       # the rework prompt once, not twice
         self.assertNotIn("(The ticket came back from MRM", run)
         self.assertFalse(any("ссылки на кампанию" in m["text"] for m in self.fake.sent()))
@@ -666,9 +665,9 @@ class BoardsTest(FlowTest):
         self.assertEqual(self.state("t-high"), "backlog")              # the mockup record is untouched
         build = [c["args"] for c in self.claude_calls() if "--json-schema" not in c["args"]][-1]
         self.assertIn("(ticket_id t-high,", build[1])
-        self.assertIn("A demo link is there and the client does NOT ask for a new link", build[1])
-        self.assertIn("NEW project and a NEW Flow campaign", build[1])
-        self.assertIn("-production", build[1])
+        # the stage is a fact Sofia passes; same link vs new campaign is banner-kit's call (mrm-ticket.md)
+        self.assertIn("MRM space Design Production", build[1])
+        self.assertIn('a later stage, label "Production"', build[1])
         self.assertNotEqual(prod["thread_id"], tickets["t-high"].get("thread_id"))
         # approval: link + status Ready on the Production board; the board has no designer, so MRM
         # refuses the status (not_yours): the link counts as handed in, the status is the user's
@@ -697,7 +696,7 @@ class BoardsTest(FlowTest):
                   and self.state(key) == "review" and not prod.get("handed_in"))
         run = [c["args"] for c in self.claude_calls() if "--resume" in c["args"]][-1]
         self.assertIn("back in Sent but needs revision", run[1])
-        self.assertIn("(ticket_id t-high)", run[1])
+        self.assertIn("(ticket_id t-high,", run[1])
 
     test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
 

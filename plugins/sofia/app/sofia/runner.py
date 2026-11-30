@@ -13,20 +13,7 @@ PROTOCOL = """You are run by Sofia, an unattended dispatcher. Nobody is at this 
 The user reads ONLY your final message of each turn, in Telegram, on a phone, and answers there.
 - Never use AskUserQuestion or wait for a click. If you truly cannot continue without the user,
   end the turn with the question in your final message.
-- A thin brief is not a reason to ask: research the brand's site and fill the gaps yourself.
-- A gap is not a requirement. Everything the brief ASKS (a feature, a toggle, a DCO, a QR, a CTA, its pictures) is
-  built as written. One you cannot build as written (a Flow limit, a kit rule against it, a picture you cannot
-  get) is never replaced by something else on your own: build the rest, then end with SOFIA_STATUS: question naming
-  it and the options (banner-kit contract.json `question`). Never ship a substitute and list it afterwards.
-- You change ONLY the banners you built for this ticket — never the template they came from. Whatever needs to
-  change (a bigger logo, a colour, a corner, a gap, a text, a picture), change it IN THAT BANNER: its own project
-  files (flow-components/<slug>-*/ mockup / import JSON), the project's campaign.json (theme.extraCss / extraCssBy
-  for engine and travel units), a script in flow-components/<slug>-brief/gen/ run after the generator (the way
-  gen/routeb_post.py does it), the project's own template copy (brief.sh tpl-copy), or the live Flow mockup in place
-  (banner-kit:banner-flow-publisher). The banner kit — its templates, tools, generators, kitlib, engine, rules,
-  kit-local — is shared by every project and is NEVER yours to change: no edit, no kit publish, no plugin update, no
-  banner-learner, even when "the kit would need a parameter" (a guard hook blocks it). Never ask the user to approve
-  a kit change or a kit publish. Only if a change truly cannot be made in the banner, say so plainly.
+- How to build, what to build, which Flow tools: banner-kit decides (references/mrm-ticket.md).
 - Final message: Russian, plain text, short, no markdown tables. List stand-ins and open gaps.
 - Your turn ends ONLY when the work is finished or you truly need the user. While a subagent or a
   background task is still running, do not write a final message ("waiting for the publisher…"): wait
@@ -86,16 +73,13 @@ def mine(row, me):
     return designer == me if designer else row.get("assigned_to_id") == me
 
 
-# Put before the user's words when a delivered ticket gets revisions in Telegram.
-SOFIA_BIN = os.path.expanduser("~/.sofia/app/bin/sofia")   # `sofia showcase <slug>`
+KIT_FILE = "~/.banner-kit/skills/banner-brief/references/mrm-ticket.md"
 
+# Sofia is only the secretary (the user 2026-11-30): she passes the ticket's facts and the user's words; HOW to build,
+# which route, templates and Flow tools is banner-kit's decision (KIT_FILE), never written here.
 REVISION_NOTE = (
-    "REVISIONS to the campaign you already delivered for this ticket%(link)s. Apply them IN PLACE to "
-    "that SAME Flow campaign (banner-kit:banner-flow-publisher, edits in place): never a new "
-    "campaign, never a rebuild from scratch, change only what the revisions ask. If the message only says that revisions came, they are in the "
-    "client's comments on the ticket's showcase (`" + SOFIA_BIN + " showcase <slug>`, the slug from "
-    "presentation_summary) and/or the brief. End with what you changed, what you could not, and the "
-    "SAME preview link.")
+    "A message from the user about the campaign you already delivered for this ticket%(link)s. "
+    "Work by " + KIT_FILE + " § A message from the user after delivery.")
 
 
 def project_slug(ticket, cfg):
@@ -133,64 +117,33 @@ def project_slug(ticket, cfg):
 
 
 def project_note(ticket, cfg):
+    """A fact Sofia knows, not an instruction: the folder the ticket's last round was built in."""
     slug = project_slug(ticket, cfg)
-    if slug:
-        return ("Project folder: this ticket's latest one is flow-components/%s-brief (slug %s). Never work INSIDE it "
-                "(it may hold someone else's later work): copy it for this round — `brief.sh fork %s %s-r<N> --ticket %s "
-                "--brief <the current brief file>` — and work only in the copy; it updates the same campaign in place. "
-                "Another folder of the brand belongs to another ticket: never read, build or publish from it.\n"
-                % (slug, slug, slug, slug, ticket.get("id")))
-    return ("Project folder: find THIS ticket's latest one — flow-components/*-brief/ticket.txt = %s, or the one whose "
-            "flow-campaign.json holds the campaign above — and copy it for this round (`brief.sh fork <it> <it>-r<N> "
-            "--ticket %s`); never work inside it. Another folder of the brand belongs to another ticket: never read, "
-            "build or publish from it.\n" % (ticket.get("id"), ticket.get("id")))
+    return ("The ticket's latest project folder: flow-components/%s-brief.\n" % slug) if slug else ""
 
 
 def revision_note(ticket):
     return REVISION_NOTE % {"link": (" (" + ticket["link"] + ")") if ticket.get("link") else ""}
 
 
+def ticket_line(ticket, cfg):
+    b = board_of(cfg, ticket)
+    facts = ["ticket_id %s" % mrm_id(ticket), "priority %s" % (ticket.get("priority") or "-"),
+             "due %s" % (ticket.get("due_date") or "-"), "MRM space %s" % b["space"]]
+    if ticket.get("reason"):
+        facts.append("reason %s" % ticket["reason"])
+    if b is not boards(cfg)[0]:
+        facts.append("a later stage, label \"%s\"" % (b.get("label") or b["space"]))
+    return "MRM ticket \"%s\" (%s)" % (ticket["title"], ", ".join(facts))
+
+
 def rework_prompt(ticket, cfg, fresh_session):
-    """The ticket came back with revisions (Rework Needed / Sent but needs revision): they are in
-    the client's comments on the showcase, in the brief, or both — check both, every time."""
-    text = (
-        "MRM ticket \"%(title)s\" (ticket_id %(id)s) is back in %(status)s: the client sent "
-        "revisions to the campaign that was already delivered. They come in TWO places; check BOTH, "
-        "always (load the MRM tools with ToolSearch).\n"
-        "1. The client's COMMENTS on the showcase. mcp__%(server)s__presentation_summary gives the "
-        "showcase slug; the showcase is https://mrm.sofiapulse.com/p/<slug>. Run "
-        "`%(sofia)s showcase <slug> --since <time>` (Bash), where <time> is when the ticket last went "
-        "to %(status)s (mcp__%(server)s__get_ticket_history, the newest status_changed to it). It "
-        "prints the showcase's Flow demo link (`demo_url`) and, per unit (named as on the showcase, "
-        "with its flow_mockup_id), the client's latest reaction and the comments still to do. "
-        "Round \"this\" = the new revisions; \"earlier\" = the previous round, normally already "
-        "in the campaign — check it against the live campaign and redo only what is missing. A later "
-        "comment on the same unit overrides an earlier one. Approved units stay as they are. "
-        "mcp__%(server)s__get_ticket_comments shows the same comments as text.\n"
-        "2. The BRIEF. mcp__%(server)s__get_brief and mcp__%(server)s__ticket_attachments. The brief "
-        "of an RFP is the Google Drive document or PDF linked in `source_brief` / `source_links` "
-        "(get_brief already returns a Google Doc's current text in `source_docs`; a PDF: open the "
-        "link AGAIN and download the CURRENT version). Revisions there are new pages or sections "
-        "(Revision, Feedback, R1 / R2, a dated block). A picture pasted into the brief (`[image]` in "
-        "`source_brief`: a screenshot of a unit, a crop, a circled logo) is part of the revision: "
-        "mcp__%(server)s__get_ticket → `brief.sh mrm-images <slug> <its saved file> --expect <the [image] count>`; "
-        "each picture goes, with the client's words, to the fix of the unit it names.\n"
-        "List every revision from both places, unit by unit, and compare with what is built.\n"
-        "3. The campaign to edit is%(link)s the showcase's `demo_url` "
-        "(https://flow.sofiapulse.com/demo/...): the SAME Flow campaign. Find its local project "
-        "(the brief.sh project whose flow-campaign.json holds it) or, if none, work on the campaign "
-        "in Flow directly. Apply only the revisions, IN PLACE (banner-kit:banner-flow-publisher, "
-        "edits in place): never a new campaign, never a rebuild from scratch. Every revision is made "
-        "in THIS project's banners, never in a template or anywhere in the banner kit.\n"
-        "4. No revisions in either place: change nothing and say so (SOFIA_STATUS: question). No "
-        "showcase and no link anywhere: ask for the Flow link (SOFIA_STATUS: question).\n"
-        "%(project)s"
-        "End with the revisions done per unit, those you could not do, and the SAME demo link "
-        "(SOFIA_LINK)."
-        % {"title": ticket["title"], "id": mrm_id(ticket), "server": cfg["mrm_server"],
-           "status": board_of(cfg, ticket)["rework"], "sofia": SOFIA_BIN,
-           "project": project_note(ticket, cfg),
-           "link": (" " + ticket["link"] + " — the same as") if ticket.get("link") else ""})
+    """The ticket came back with revisions (Rework Needed / Sent but needs revision)."""
+    text = ("%(ticket)s is back in %(status)s: the client sent revisions to the delivered campaign%(link)s.\n"
+            "%(project)sWork by %(kit)s § Revisions."
+            % {"ticket": ticket_line(ticket, cfg), "status": board_of(cfg, ticket)["rework"],
+               "project": project_note(ticket, cfg), "kit": KIT_FILE,
+               "link": (" " + ticket["link"]) if ticket.get("link") else ""})
     if fresh_session:
         text = ("/banner-kit:banner-brief Revisions for an existing project (this is not a new "
                 "build).\n" + text)
@@ -198,82 +151,8 @@ def rework_prompt(ticket, cfg, fresh_session):
 
 
 def build_prompt(ticket, cfg):
-    return (
-        "/banner-kit:banner-brief MRM ticket \"%(title)s\" (ticket_id %(id)s, priority %(priority)s, "
-        "due %(due)s).\n"
-        "Take the brief from the MRM connector (tools mcp__%(server)s__get_brief and "
-        "mcp__%(server)s__ticket_attachments, load them with ToolSearch) for this ticket_id.\n"
-        "The brief is the client's ORIGINAL one: the field `source_brief` of get_brief (the "
-        "client's or seller's own words) together with every link in `source_links` and the "
-        "ticket's attachments. The field `content` is an AI rewrite of it: do not build from it "
-        "and take no copy, formats or features from it.\n"
-        "Read `source_brief` whole, from its first line to its last, and open every link of "
-        "`source_links` and every link written in the text itself. An RFP keeps the link to the "
-        "Google document with the full brief at the very beginning or at the very end of "
-        "`source_brief`: that document is the main brief, open it and build from it (get_brief "
-        "already gives the text of linked Google documents in `source_docs`; a document it "
-        "could not read has `readable` false: open the link yourself, and if that fails too, "
-        "say so in your final message). A picture pasted INTO the brief shows in `source_brief` only as `[image]` "
-        "(ticket_attachments lists it as image.png with no link): it is part of the brief — get it from the ticket: "
-        "mcp__%(server)s__get_ticket (its result is saved to a file) → `brief.sh mrm-images <slug> <that file> --expect "
-        "<the [image] count>`: every picture lands in the project with the client's words around it, and every builder "
-        "gets the pictures of its units. A brief that is a FILE with pictures (a ticket attachment, else the Google "
-        "document downloaded as PDF in Chrome, …/export?format=pdf) starts the project as that file — `brief.sh new "
-        "<slug> <that file> --ticket <ticket_id>`; a picture that cannot be had = a question for the user, never "
-        "skipped. If "
-        "`source_brief_truncated` is true, say so in your final message. If there is no link at "
-        "all, the `source_brief` text is all the information there is.\n"
-        "This ticket is ONE project with its OWN folder: `brief.sh new <slug> <brief file> --ticket %(id)s`. Another "
-        "MRM ticket of the same brand, even with the SAME title, is ANOTHER project: when the brand's slug is taken, add "
-        "this project's own word from its brief (`mcdonalds-equativ-nov-2026-pm-snack`); never build in another "
-        "ticket's folder, never push into its campaign.\n"
-        "Build the campaign and put it into Flow."
-        % {"title": ticket["title"], "id": mrm_id(ticket), "server": cfg["mrm_server"],
-           "priority": ticket.get("priority") or "-", "due": ticket.get("due_date") or "-"}
-        + proactive_note(ticket)
-        + stage_note(ticket, cfg))
-
-
-def proactive_note(ticket):
-    """2026-11-25: four proactive night tickets were built 27–54 min — the prompt never said «proactive», so the sessions
-    did not find the banner kit's fast route (two went to the researcher, one did not see the route in brief.sh help)."""
-    if (ticket.get("reason") or "").lower() != "proactive":
-        return ""
-    return (
-        "\n\nThis ticket is PROACTIVE (MRM reason «proactive»): a showcase of the brand for the seller. When get_brief has "
-        "no brief (has_brief false, or no text that names units or features), build it with the banner kit's FAST ROUTE, "
-        "as the first step after list_brands (create_brand when the brand is missing; its heading font goes to --font): "
-        "`brief.sh proactive <slug> --brand <id> --company <company> --ticket %(id)s --title \"%(title)s\" --locations <file>` — the file = the answer of list_brand_location_endpoints(brandId) saved first (the brand's stores open the map, the best-performing "
-        "mechanic; a brand with no stores: --no-stores). Its exit 4 "
-        "(gaps in the Brand DNA) is still the fast route: the one Chrome look at the site takes the missing photos and "
-        "the film, then `--add`; never the researcher, never the normal route. A seller's text that names units or "
-        "features is a client brief: the normal route." % {"id": mrm_id(ticket), "title": ticket["title"]})
-
-
-def stage_note(ticket, cfg):
-    """A ticket on a board other than the first (Design Production): update the campaign whose demo
-    link the ticket already has, unless the client asks for a new one; no link = a new campaign."""
-    b = board_of(cfg, ticket)
-    if b is boards(cfg)[0]:
-        return ""
-    return (
-        "\n\nThis is the %(space)s stage of the ticket (the final build, after the mockup).\n"
-        "First look for a Flow DEMO link the ticket already has: its deliverables / demo links "
-        "(mcp__%(server)s__get_ticket), the brief, its attachments and comments "
-        "(https://flow.sofiapulse.com/demo/...), and the ticket's showcase: its slug from "
-        "mcp__%(server)s__presentation_summary, then `" + SOFIA_BIN + " showcase <slug>` prints its "
-        "`demo_url` (the Flow campaign) and the client's comments per unit.\n"
-        "- A demo link is there and the client does NOT ask for a new link or a new campaign: that "
-        "campaign is THIS project. Find its local folder (the brief.sh project whose campaign it is) "
-        "and bring that SAME campaign to the production brief IN PLACE "
-        "(banner-kit:banner-flow-publisher, edits in place): the SAME link, no new campaign.\n"
-        "- No demo link, or the client asks for a new link / new campaign: a NEW project and a NEW "
-        "Flow campaign built from scratch by the brief. Its folder slug ends with `-%(word)s`; never "
-        "build in the mockup's folder, never push into or edit the mockup's campaign; name the "
-        "campaign with the brief's project name plus \"%(label)s\".\n"
-        "Say in your final message which of the two you did and why."
-        % {"space": b["space"], "server": cfg["mrm_server"], "label": b.get("label") or b["space"],
-           "word": (b.get("label") or b["space"]).lower().replace(" ", "-")})
+    return ("/banner-kit:banner-brief %s.\nBuild it and put it into Flow — work by %s."
+            % (ticket_line(ticket, cfg), KIT_FILE))
 
 
 HANDIN_SCHEMA = {
