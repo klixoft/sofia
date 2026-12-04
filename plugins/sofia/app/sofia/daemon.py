@@ -443,6 +443,13 @@ class Sofia:
         log("restart", t["title"])
         self.say("Запускаю с нуля: %s" % t["title"], t)
 
+    def drop_button(self, msg, data):
+        """Take the pressed button off its message and leave the others (the user 2026-12-04: «Внести
+        правки» in the list took every other ticket's button away with it)."""
+        rows = [[b for b in row if b.get("callback_data") != data]
+                for row in (msg.get("reply_markup") or {}).get("inline_keyboard") or []]
+        self.tg.set_buttons(self.chat, msg.get("message_id"), [row for row in rows if row])
+
     def on_button(self, cq):
         if not self.allowed(cq.get("from", {}).get("id")):
             return
@@ -462,9 +469,10 @@ class Sofia:
                 t["state"] = "queued"
                 t["restart"] = True   # chosen by hand: starts even on pause
                 t.pop("offered", None)
-                note = "В очереди: " + t["title"][:150]
+                note = "Запускаю: " + t["title"][:150]
             else:
                 note = "Уже взят"
+            self.drop_button(msg, data)
         elif data.startswith("rs:"):
             t = self.state["tickets"].get(data[3:])
             if t and t["state"] in RESTARTABLE:
@@ -478,8 +486,8 @@ class Sofia:
             note = "Режим: " + self.mode_label(data[3:])
         elif data.startswith("rw:"):
             t = self.state["tickets"].get(data[3:])
+            self.drop_button(msg, data)   # only this button: the list's other tickets keep theirs
             if t and t.pop("from_mrm", None):
-                self.tg.clear_buttons(self.chat, msg.get("message_id"))
                 note = "Вношу правки: " + t["title"][:150]
                 self.say("Запускаю правки: комментарии клиента в showcase и бриф.", t)
             else:

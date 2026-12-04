@@ -64,9 +64,13 @@ class Telegram:
         return self.call("answerCallbackQuery", callback_query_id=callback_id, text=text)
 
     def clear_buttons(self, chat_id, message_id):
+        self.set_buttons(chat_id, message_id, [])
+
+    def set_buttons(self, chat_id, message_id, rows):
+        """rows: the inline keyboard as Telegram gave it (lists of {"text", "callback_data"})"""
         try:
             self.call("editMessageReplyMarkup", chat_id=chat_id, message_id=message_id,
-                      reply_markup={"inline_keyboard": []})
+                      reply_markup={"inline_keyboard": rows})
         except TelegramError:
             pass
 

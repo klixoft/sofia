@@ -385,6 +385,20 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(mine[-1]["text"], "Готово.")
         self.assertIsNone(mine[-1].get("reply_to_message_id"))
 
+    def test_a_pressed_button_leaves_the_other_buttons(self):
+        tickets = self.sofia.state["tickets"]
+        self.spin(lambda: len(tickets) == 2)
+        tickets["t-high"].update(from_mrm=True, in_rework=True, state="rework", inbox=["x"])
+        self.sofia.state["paused"] = True   # nothing starts by itself: only the buttons are looked at
+        rows = [[{"text": "t", "callback_data": d}] for d in ("take:t-low", "rw:t-high", "take:other")]
+        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "rw:t-high",
+                                       "message": {"message_id": 77, "reply_markup": {"inline_keyboard": rows}}})
+        self.sofia.tick(tg_timeout=0)
+        edit = [b for m, b in self.fake.calls if m == "editMessageReplyMarkup"][-1]
+        self.assertEqual(edit["message_id"], 77)
+        self.assertEqual([r[0]["callback_data"] for r in edit["reply_markup"]["inline_keyboard"]],
+                         ["take:t-low", "take:other"])
+
     def test_group_without_topics_uses_replies(self):
         self.fake.forum = False
         self.set_tickets([{"ticket_id": "x", "title": "Plain"}])
