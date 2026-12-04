@@ -20,6 +20,7 @@ CLOSE_AFTER_MISSES = 2   # MRM polls in a row without the ticket before it is cl
 HELPER_TIMEOUT = 600     # an MRM poll or hand-in that runs this long is stuck
 LIST_FRESH = 60          # /list answers at once when MRM was checked this recently
 ALERT_REPEAT = 1800      # the same alert is not repeated more often than this
+TOPIC_RETRY = 600        # a group without topics is asked for one again no more often than this
 FAST_FAIL_SECONDS = 90   # a build that dies this fast means a broken setup, not a bad brief
 MAX_NUDGES = 2           # a session that stopped without its status lines is continued this many times
 NUDGE = ("Sofia (automatic, not the user): your last turn ended WITHOUT the SOFIA_STATUS line, so the "
@@ -99,6 +100,7 @@ class Sofia:
         self.key_pressed = False
         self.reply_kind = None    # the command being answered: its answer replaces the previous one
         self.list_waiting = []    # topics (None = the group) that asked for /list during an MRM check
+        self.plain_group_at = 0   # when Telegram last said the group has no topics
 
     # ---------- telegram helpers ----------
 
@@ -106,6 +108,8 @@ class Sofia:
         """replace=kind: delete the previous message(s) of that kind first. note=kind: keep it with the
         other messages of that kind, deleted together later (drop())."""
         """Write to a ticket's topic (or to the group itself when ticket is None)."""
+        if ticket:
+            self.ensure_topic(ticket)   # every project has its own topic, whatever is said about it first
         thread = ticket.get("thread_id") if ticket else None
         kind, self.reply_kind = replace or self.reply_kind, None
         old = self.state.setdefault("replace", {}).pop(kind, []) if kind else []
@@ -438,14 +442,6 @@ class Sofia:
         t["restart"] = True   # the user asked for this one by name: it starts even on pause
         log("restart", t["title"])
         self.say("Запускаю с нуля: %s" % t["title"], t)
-
-    def announce_waiting(self):
-        """A ticket taken by hand that has to wait for a free slot says so, once."""
-        for t in self.state["tickets"].values():
-            if t["state"] == "queued" and t.get("restart") and not t.get("wait_told"):
-                t["wait_told"] = True
-                self.say("В очереди: %s. Запущу, как только освободится место (сейчас идёт %d из %d)."
-                         % (t["title"], len(self.running_builds()), self.cfg["max_parallel"]), t)
 
     def on_button(self, cq):
         if not self.allowed(cq.get("from", {}).get("id")):
@@ -872,13 +868,33 @@ class Sofia:
                  % (config.board_of(self.cfg, t)["rework"], ": " + t["link"] if t.get("link") else ""), t)
 
     def ensure_topic(self, t):
-        if t.get("thread_id") or t.get("root_message"):
+        """Every project has its own topic, made before the first message about it — whoever starts it
+        (the user 2026-12-04: tickets that waited for a slot got «В очереди» in the group itself, that
+        message became their reply chain and no topic was ever made). A ticket that lived in the group
+        gets its topic with the next message. Only a group without topics keeps reply chains."""
+        if t.get("thread_id") or time.time() - self.plain_group_at < TOPIC_RETRY:
             return
         try:
             t["thread_id"] = self.tg.create_topic(self.chat, t["title"])
-            self.state["threads"][str(t["thread_id"])] = t["id"]
         except TelegramError as e:
-            log("no topic for", t["title"], "-", e)   # plain group: reply chains instead
+            log("no topic for", t["title"], "-", e)
+            if "forum" in str(e).lower():   # plain group: reply chains instead
+                self.plain_group_at = time.time()
+            elif t.get("root_message"):
+                self.alert("Не смогла создать тему для «%s»: %s. Пока пишу о нём в общем канале." % (t["title"], e))
+            return
+        self.state["threads"][str(t["thread_id"])] = t["id"]
+        if t.get("root_message"):   # it lived in the group itself until now
+            try:
+                ids = self.tg.send(self.chat, "Это тема проекта «%s». Раньше я писала о нём в общем канале — "
+                                   "теперь всё по нему здесь, правки пишите сюда.%s" % (
+                                       t["title"], "\n🔗 " + t["link"] if t.get("link") else ""),
+                                   thread_id=t["thread_id"])
+            except TelegramError as e:
+                log("telegram send failed:", e)
+                ids = []
+            for mid in ids:
+                self.state["messages"][str(mid)] = t["id"]
 
     @staticmethod
     def kind(t):
@@ -963,26 +979,29 @@ class Sofia:
         if waiting and self.state["paused"] and not any(k in self.procs for k in waiting):
             self.state.pop("pause_waiting")
             self.say("Начатое доделала ✅ Стою на паузе — новые проекты не начинаю. Продолжить: /ready")
-        free = self.cfg["max_parallel"] - len(self.running_builds())
+        # max_parallel limits only what Sofia starts HERSELF (new tickets in auto mode, Rework Needed from
+        # MRM). What the user starts — a ticket picked by a button, /restart, his message in a topic —
+        # starts at once, however many are running (the user 2026-12-04: «сколько я запускаю — столько и
+        # работает»).
+        def full():
+            return len(self.running_builds()) >= self.cfg["max_parallel"]
         tickets = self.state["tickets"].values()
         with_feedback = [t for t in tickets
                          if t.get("inbox") and t["id"] not in self.procs and t["state"] in IDLE_STATES
                          and not ((self.state["paused"] or self.manual()) and t.get("from_mrm"))]
         for t in sorted(with_feedback, key=self.order):
-            if free <= 0:
-                return
+            if t.get("from_mrm") and full():
+                continue
             self.start_run(t, "\n\n".join(t["inbox"]))
-            free -= 1
         queued = sorted([t for t in tickets if t["state"] == "queued"], key=self.order)
         for t in [t for t in queued if t.get("restart")] + [t for t in queued if not t.get("restart")]:
-            if free <= 0:
-                return self.announce_waiting()
             # manual mode: a queued ticket is one you picked (the rest wait in the list), so it starts
             # even when trip() took its hand-picked mark (Bud's 2026-11-24: /ready after the limit, stuck)
             if self.state["paused"] and not t.get("restart"):
                 continue
+            if not (t.get("restart") or self.manual()) and full():
+                continue
             self.start_run(t, None)
-            free -= 1
 
     def start_run(self, t, feedback, nudge=False):
         resume = bool(t.get("built"))
@@ -1003,18 +1022,13 @@ class Sofia:
             prompt = runner.build_prompt(t, self.cfg)
             if feedback:
                 prompt += "\n\nMessage from the user (Telegram):\n" + feedback
-            if not t.get("thread_id") and not t.get("root_message"):
-                try:
-                    t["thread_id"] = self.tg.create_topic(self.chat, t["title"])
-                    self.state["threads"][str(t["thread_id"])] = t["id"]
-                except TelegramError as e:
-                    log("no topic for", t["title"], "-", e)   # plain group: reply chains instead
+            if not t.get("root_message"):
                 self.say("Взяла в работу: %s\nПриоритет: %s · срок: %s" % (
                     t["title"], t.get("priority") or "—", t.get("due_date") or "—"), t)
         t["inbox"] = []
         t.pop("from_mrm", None)
         t.pop("restart", None)
-        t.pop("wait_told", None)
+        t.pop("wait_told", None)   # kept by 0.1.43
         t["runs"] = t.get("runs", 0) + 1
         t["out"] = config.path("runs", t["id"], "run-%d.json" % t["runs"])
         t["started"] = time.time()
@@ -1255,6 +1269,8 @@ class Sofia:
     def adopt(self):
         """After a restart: keep watching runs that are still alive, flag the ones that died."""
         for t in self.state["tickets"].values():
+            if t.get("root_message") and t["state"] not in ("closed", "backlog", "hold"):
+                self.ensure_topic(t)   # an open project that lived in the group itself: its topic now
             if t["state"] != "running" or t["id"] in self.procs:
                 continue
             if pid_alive(t.get("pid")):

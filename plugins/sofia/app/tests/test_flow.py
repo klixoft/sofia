@@ -78,6 +78,11 @@ class FlowTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail("timed out; states: %s" % {k: v["state"] for k, v in self.sofia.state["tickets"].items()})
 
+    def queue_as_sofia(self):
+        """the tickets wait the way Sofia's own picks do (auto mode): one at a time, max_parallel=1"""
+        for t in self.sofia.state["tickets"].values():
+            t["state"] = "queued"
+
     def claude_calls(self):
         try:
             return [json.loads(l) for l in open(os.environ["FAKE_CLAUDE_LOG"])]
@@ -98,7 +103,7 @@ class FlowTest(unittest.TestCase):
         self.fake.push(callback_query={"id": "c0", "from": {"id": 999}, "data": "takeall", "message": {"message_id": 1}})
         self.sofia.tick(tg_timeout=0)
         self.assertEqual(self.state("t-high"), "backlog")
-        # take all: high priority goes first, one at a time (max_parallel=1)
+        # take all: high priority goes first
         self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "takeall", "message": {"message_id": 1}})
         self.spin(lambda: self.state("t-high") == "review")
         builds = [c for c in self.claude_calls() if "--json-schema" not in c["args"]]
@@ -311,7 +316,7 @@ class FlowTest(unittest.TestCase):
     def test_broken_setup_pauses_queue(self):
         self.set_tickets([{"ticket_id": "a", "title": "BROKEN one"}, {"ticket_id": "b", "title": "BROKEN two"}])
         self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
-        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "takeall", "message": {"message_id": 1}})
+        self.queue_as_sofia()
         self.spin(lambda: self.sofia.state["paused"])
         for _ in range(5):
             self.sofia.tick(tg_timeout=0)
@@ -322,7 +327,7 @@ class FlowTest(unittest.TestCase):
         self.set_tickets([{"ticket_id": "a", "title": "LIMITED one"}, {"ticket_id": "b", "title": "Second"},
                           {"ticket_id": "c", "title": "LIMITED third"}])
         self.spin(lambda: len(self.sofia.state["tickets"]) == 3)
-        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "takeall", "message": {"message_id": 1}})
+        self.queue_as_sofia()
         self.spin(lambda: self.sofia.state["paused"])
         for _ in range(5):
             self.sofia.tick(tg_timeout=0)
@@ -342,6 +347,43 @@ class FlowTest(unittest.TestCase):
         self.spin(lambda: [self.state(k) for k in "abc"] == ["review"] * 3)
         self.assertFalse(self.sofia.state["paused"])
         self.assertTrue(any("остановленные лимитом: 2" in m["text"] for m in self.fake.sent()))
+
+    def test_what_the_user_starts_has_no_limit_and_every_project_has_its_topic(self):
+        # the user 2026-12-04: the limit is for Sofia's own picks; «сколько я запускаю — столько и работает»
+        tickets = self.sofia.state["tickets"]
+        self.set_tickets([{"ticket_id": k, "title": "STALLS " + k} for k in "abc"])
+        self.spin(lambda: len(tickets) == 3)
+        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "takeall", "message": {"message_id": 1}})
+        self.sofia.tick(tg_timeout=0)
+        self.assertEqual([self.state(k) for k in "abc"], ["running"] * 3)   # max_parallel is 1
+        threads = [tickets[k].get("thread_id") for k in "abc"]
+        self.assertEqual(len(set(threads) - {None}), 3)
+        self.assertFalse([m for m in self.fake.sent() if "В очереди" in m["text"]])
+        for m in self.fake.sent():   # nothing about a project in the group itself
+            if "STALLS" in m["text"] and "Взяла в работу" in m["text"]:
+                self.assertIn(m.get("message_thread_id"), threads)
+
+    def test_sofias_own_picks_keep_the_limit(self):
+        tickets = self.sofia.state["tickets"]
+        self.set_tickets([{"ticket_id": k, "title": "STALLS " + k} for k in "abc"])
+        self.spin(lambda: len(tickets) == 3)
+        self.queue_as_sofia()
+        self.sofia.tick(tg_timeout=0)
+        self.assertEqual(sorted(self.state(k) for k in "abc"), ["queued", "queued", "running"])
+
+    def test_a_project_that_lived_in_the_group_gets_its_topic(self):
+        tickets = self.sofia.state["tickets"]
+        self.spin(lambda: len(tickets) == 2)
+        t = tickets["t-low"]
+        t.update(root_message=55, link="https://flow.example/c/9", state="review", built=True)   # as 0.1.43 left it
+        self.sofia.say("Готово.", t)
+        self.assertTrue(t.get("thread_id"))
+        self.assertEqual(self.sofia.state["threads"][str(t["thread_id"])], "t-low")
+        mine = [m for m in self.fake.sent() if m.get("message_thread_id") == t["thread_id"]]
+        self.assertIn("Это тема проекта", mine[0]["text"])
+        self.assertIn("https://flow.example/c/9", mine[0]["text"])
+        self.assertEqual(mine[-1]["text"], "Готово.")
+        self.assertIsNone(mine[-1].get("reply_to_message_id"))
 
     def test_group_without_topics_uses_replies(self):
         self.fake.forum = False
