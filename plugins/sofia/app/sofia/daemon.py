@@ -1,7 +1,6 @@
 """Sofia's main loop: MRM poll -> queue -> build sessions -> Telegram -> feedback -> approval."""
 import os
 import re
-import signal
 import time
 import traceback
 import uuid
@@ -50,11 +49,7 @@ def log(*parts):
 
 
 def pid_alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except (OSError, TypeError):
-        return False
+    return runner.pid_alive(pid)
 
 
 NOT_YOURS = re.compile(r"not_yours|aren't this ticket's designer|not this ticket's designer", re.I)
@@ -159,7 +154,8 @@ class Sofia:
         self.say("⚠️ " + text)
 
     def allowed(self, user_id):
-        return user_id in (self.cfg.get("allowed_user_ids") or [])
+        # the web panel (web.WebChannel) is opened only on this computer: whoever uses it is the user
+        return getattr(self.tg, "trusted", False) or user_id in (self.cfg.get("allowed_user_ids") or [])
 
     # ---------- incoming ----------
 
@@ -243,7 +239,8 @@ class Sofia:
                                                 for t in choices[:12]])
 
     def ticket_of(self, msg):
-        tid = self.state["threads"].get(str(msg.get("message_thread_id")))
+        # the web panel names the ticket itself (a ticket may have no topic yet)
+        tid = msg.get("sofia_ticket") or self.state["threads"].get(str(msg.get("message_thread_id")))
         if not tid and msg.get("reply_to_message"):
             tid = self.state["messages"].get(str(msg["reply_to_message"].get("message_id")))
         return self.state["tickets"].get(tid) if tid else None
@@ -743,6 +740,8 @@ class Sofia:
 
     def setup_menu(self):
         """Once per version: the "/" command menu and the permanent buttons in the group."""
+        if getattr(self.tg, "trusted", False):
+            return   # the web panel has its own buttons
         try:
             self.tg.set_commands(MENU)
         except TelegramError as e:
@@ -1093,10 +1092,7 @@ class Sofia:
             if not done and not ticket:
                 since = self.helper_since.setdefault(key, time.time())
                 if proc is not None and time.time() - since > HELPER_TIMEOUT:
-                    try:
-                        os.killpg(proc.pid, signal.SIGTERM)
-                    except OSError:
-                        pass
+                    runner.kill_tree(proc.pid)
                     del self.procs[key]
                     self.helper_since.pop(key, None)
                     stuck = "не ответил за %d минут, я его остановила" % (HELPER_TIMEOUT // 60)
@@ -1209,10 +1205,7 @@ class Sofia:
                  % why, t)
 
     def kill(self, ticket):
-        try:
-            os.killpg(ticket["pid"], signal.SIGTERM)
-        except (OSError, TypeError, KeyError):
-            pass
+        runner.kill_tree(ticket.get("pid"))
 
     def finish_run(self, t, code):
         result = runner.read_result(t["out"])

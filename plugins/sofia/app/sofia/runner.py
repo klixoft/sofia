@@ -3,14 +3,19 @@ import glob
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
+import sys
 
 from .config import board_of, boards, mrm_id
+
+WINDOWS = sys.platform == "win32"
 
 # Added to every build session. It changes nothing in banner-kit: it only tells the
 # session how to talk to a person who is not at the computer.
 PROTOCOL = """You are run by Sofia, an unattended dispatcher. Nobody is at this computer.
-The user reads ONLY your final message of each turn, in Telegram, on a phone, and answers there.
+The user reads ONLY your final message of each turn, in Sofia's chat (Telegram or her web panel), and answers there.
 - Never use AskUserQuestion or wait for a click. If you truly cannot continue without the user,
   end the turn with the question in your final message.
 - How to build, what to build, which Flow tools: banner-kit decides (references/mrm-ticket.md).
@@ -241,12 +246,55 @@ def start(cmd, cwd, out_path):
     # (2026-11-21, Cars.com: the publisher was cut mid-check, no link was sent). 0 = wait for them.
     # SOFIA_RUN=1: banner-kit's hooks/sofia_guard.py denies every kit / plugin change in this session (2026-11-25).
     env = dict(os.environ, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="0", SOFIA_RUN="1")
+    extra = {"start_new_session": True}
+    if WINDOWS:
+        # no console window per session, its own process group (killed as a tree by kill_tree), files read as
+        # UTF-8 by every Python the session starts (banner-kit's hooks: Cyrillic rules, cp1252 otherwise)
+        env["PYTHONUTF8"] = "1"
+        extra = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+        cmd = [shutil.which(cmd[0]) or cmd[0]] + list(cmd[1:])   # claude.exe / claude.cmd from PATH
     try:
         return subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                start_new_session=True, env=env)
+                                env=env, **extra)
     finally:
         out.close()
         err.close()
+
+
+def pid_alive(pid):
+    """Is this process still running? (Windows: os.kill(pid, 0) would END it, so ask the system instead.)"""
+    if not pid:
+        return False
+    if WINDOWS:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        handle = k32.OpenProcess(0x1000, False, int(pid))   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        try:
+            return bool(k32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259   # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except (OSError, TypeError):
+        return False
+
+
+def kill_tree(pid):
+    """Stop a session with everything it started (macOS: its process group; Windows: its process tree)."""
+    if not pid:
+        return
+    if WINDOWS:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+        return
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except (OSError, TypeError):
+        pass
 
 
 def read_result(out_path):

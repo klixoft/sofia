@@ -1,4 +1,16 @@
 #!/bin/sh
-# Runs Sofia from wherever this folder is.
+# Runs Sofia from wherever this folder is. macOS / Linux: python3, as always. Windows (Git Bash): `python3` is often
+# only the Microsoft Store placeholder (…\WindowsApps\…), so `python`, then the `py` launcher; PYTHONUTF8=1 so files are
+# read as UTF-8, not cp1252.
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$DIR" && exec python3 -m sofia "$@"
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*) export PYTHONUTF8=1; candidates="python py python3" ;;
+  *) candidates="python3" ;;
+esac
+for p in $candidates; do
+  w=$(command -v "$p" 2>/dev/null) || continue
+  case $w in *WindowsApps*) continue ;; esac
+  cd "$DIR" && exec "$p" -m sofia "$@"
+done
+echo "Python 3 не найден. Установите его: https://www.python.org/downloads/ (галочка «Add python.exe to PATH»)" >&2
+exit 1

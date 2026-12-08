@@ -30,9 +30,29 @@ claude plugin install sofia@sofia-marketplace
 Обновление: `claude plugin marketplace update sofia-marketplace && claude plugin update sofia@sofia-marketplace`,
 перезапуск Claude Code, затем `~/.sofia/app/bin/sofia restart`.
 
+## Windows и веб-панель вместо Telegram
+
+На Windows София говорит с вами не через Telegram, а через страницу в браузере: **http://localhost:8788**
+(открывается только на этом компьютере; ярлык «Sofia» на рабочем столе). Там то же, что у бота: пауза и снятие паузы,
+авто / ручной режим, модель координатора, «Проверить MRM», список проектов со статусами (собирается, ждёт ответа,
+на проверке, в очереди, не взят) и пометками brief ready / бриф не готов / proactive, кнопки «Взять», «Одобрить»,
+«Внести правки», «Веду сам», «Собрать с нуля», и лента каждого проекта — правки, ответы и файлы пишутся туда.
+
+Нужно: Python 3 с python.org (галочка «Add python.exe to PATH»), Git for Windows (Git Bash), Claude Code,
+вошедший в аккаунт (`claude auth login`), плагины banner-kit и sofia. Затем в Claude Code на этой машине:
+
+- `/sofia:setup` — выберет веб-панель сама (или в Git Bash: `~/.sofia/app/bin/sofia setup --web [папка с баннерами]`);
+- `/sofia:start` — запустит Софию сейчас и при каждом входе в Windows (ярлык в папке «Автозагрузка»).
+
+Команды (Git Bash): `~/.sofia/app/bin/sofia open` — открыть панель, `… restart` — перезапустить после обновления,
+`… uninstall` — остановить и убрать автозапуск. Другой порт: `sofia setup --web --port=8789`.
+На Mac панель тоже работает (`sofia setup --web`), а без этого Mac остаётся на Telegram, как раньше.
+**Одна София на все компьютеры:** включая её на Windows, выключите Софию на Mac (`/sofia:stop`), иначе обе возьмут
+одни и те же тикеты.
+
 ## Как она работает
 
-- Раз в час спрашивает MRM о тикетах на вас на двух досках, по одним правилам (список досок — `boards` в
+- Раз в 30 минут спрашивает MRM о тикетах на вас на двух досках, по одним правилам (список досок — `boards` в
   `config.json`):
   - `Design Mockups`: `Assigned` — собрать, `Rework Needed` — правки, одобрение → `Waiting Review`;
   - `Design Production`: `Assigned` — собрать, `Sent but needs revision` — правки, одобрение → `Ready`.
@@ -99,13 +119,15 @@ claude plugin install sofia@sofia-marketplace
 | `~/.sofia/state.json` | журнал тикетов |
 | `~/.sofia/runs/<тикет>/` | ответы сессий |
 | `~/.sofia/logs/sofia.log` | журнал самой Софии |
+| `~/.sofia/web.json` | сообщения веб-панели |
 
-Настройки в `config.json` (всё необязательно): `max_parallel` (4), `poll_minutes` (60),
+Настройки в `config.json` (всё необязательно): `max_parallel` (4), `poll_minutes` (30),
 `mrm_space`, `mrm_status`, `mrm_server`, `permission_mode` (auto), `build_model`,
-`progress_minutes` (10), `stall_minutes` (20), `run_timeout_minutes` (240), `transcribe_cmd`.
+`progress_minutes` (10), `stall_minutes` (20), `run_timeout_minutes` (240), `transcribe_cmd`,
+`channel` (`telegram` / `web`; по умолчанию web на Windows, telegram на остальных), `web_port` (8788).
 
 ## Разработка
 
 Код — в `plugins/sofia/app`. Проверка: `python3 plugins/sofia/app/tests/test_flow.py`
-(полный цикл на поддельных Telegram и Claude Code). Перед публикацией поднимите `version`
+(полный цикл на поддельных Telegram и Claude Code) и `python3 plugins/sofia/app/tests/test_web.py` (веб-панель). Перед публикацией поднимите `version`
 в `plugins/sofia/.claude-plugin/plugin.json`.

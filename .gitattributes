@@ -1,0 +1,2 @@
+# LF everywhere, also in a Windows checkout (Git for Windows turns text into CRLF otherwise, and sh scripts break)
+* text=auto eol=lf

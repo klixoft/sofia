@@ -10,7 +10,7 @@
     {
       "name": "sofia",
       "source": "./plugins/sofia",
-      "description": "MRM tickets → banner-kit build sessions → Flow link in Telegram → feedback and approval."
+      "description": "MRM tickets → banner-kit build sessions → Flow link in Telegram or a local web panel → feedback and approval."
     }
   ]
 }

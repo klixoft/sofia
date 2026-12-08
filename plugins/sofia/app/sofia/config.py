@@ -10,7 +10,7 @@ DEFAULTS = {
     "workspace": "~/Documents/Automotivebanner",
     "mode": "auto",                  # auto = Sofia starts new tickets herself; manual = only those you pick
     "max_parallel": 4,               # projects built at the same time
-    "poll_minutes": 60,              # how often MRM is checked
+    "poll_minutes": 30,              # how often MRM is checked (the user 2026-12-08: every 30 minutes)
     "mrm_server": "claude_ai_MRM",   # the MRM connector's name inside Claude Code
     "mrm_space": "Design Mockups",
     "mrm_status": "Assigned",
@@ -40,6 +40,10 @@ DEFAULTS = {
     "extra_poll_args": [],
     "transcribe_cmd": None,          # e.g. ["my-tool", "{file}"]; None = voice notes are not read
     "api_base": "https://api.telegram.org",
+    # where Sofia talks to the user: "telegram" (the bot and its group) or "web" (a page on this computer,
+    # http://localhost:<web_port>). None = web on Windows, Telegram elsewhere.
+    "channel": None,
+    "web_port": 8788,
 }
 
 
@@ -75,6 +79,10 @@ def load_config():
     cfg.update(read_json(path("config.json"), {}))
     cfg["workspace"] = os.path.expanduser(cfg["workspace"])
     return cfg
+
+
+def channel(cfg):
+    return cfg.get("channel") or ("web" if os.name == "nt" else "telegram")
 
 
 def save_config(cfg):
