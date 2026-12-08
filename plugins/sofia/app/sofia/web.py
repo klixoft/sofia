@@ -423,7 +423,6 @@ select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var
 .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 14px;box-shadow:var(--shadow);min-width:120px}
 .stat b{display:block;font-size:19px;line-height:1.2}
 .stat span{color:var(--muted);font-size:12px}
-.stat.wide{flex:1;min-width:260px}
 .banner{border-radius:12px;padding:10px 14px;border:1px solid}
 .banner.warn{background:var(--warn-soft);border-color:transparent;color:var(--ink)}
 .banner.bad{background:var(--bad-soft);border-color:transparent}
@@ -584,8 +583,7 @@ function render(){
     [c("you"), "waiting for your answer or review"],
     [c("queue"), "queued"],
     [c("new"), "not taken yet"],
-  ].map(([v,l]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")
-   + `<div class="stat wide"><b style="font-size:15px">MRM checked at ${hm(s.last_poll)}</b><span>${s.next_poll ? "next check ≈ "+hm(s.next_poll) : "no scheduled checks while paused"} · folder ${esc(s.workspace)}</span></div>`;
+  ].map(([v,l]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("");
 
   const showDone = $("#showdone").checked;
   let html = "";

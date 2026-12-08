@@ -81,8 +81,7 @@ export function start(me: string): () => void {
       [c("you"), "waiting for your answer or review"],
       [c("queue"), "queued"],
       [c("new"), "not taken yet"],
-    ].map(([v, l]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")
-      + `<div class="stat wide"><b style="font-size:15px">MRM checked at ${hm(s.last_poll)}</b><span>${s.next_poll ? "next check ≈ " + hm(s.next_poll) : "no scheduled checks while paused"}</span></div>`;
+    ].map(([v, l]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("");
 
     const showDone = $("#showdone").checked;
     let html = "";
