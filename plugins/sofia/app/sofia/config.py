@@ -44,6 +44,10 @@ DEFAULTS = {
     # http://localhost:<web_port>). None = web on Windows, Telegram elsewhere.
     "channel": None,
     "web_port": 8788,
+    # the panel on Vercel (repo folder panel/): the Upstash Redis it shares with Sofia, set by `sofia relay`
+    "relay_url": None,
+    "relay_token": None,
+    "panel_url": None,
 }
 
 

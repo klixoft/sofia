@@ -1,0 +1,39 @@
+import { NextRequest } from "next/server";
+import { caller, reply } from "@/lib/api";
+import { KEYS, redis } from "@/lib/redis";
+
+export const dynamic = "force-dynamic";
+
+const OFFLINE_SECONDS = 60;   // Sofia writes sofia:seen at least every ~25 s
+const FEED = 150;
+
+type Message = { id: number; thread: number | null; ticket?: string | null; [k: string]: unknown };
+type Card = { id: string; thread: number | null; [k: string]: unknown };
+type State = { alive?: boolean; tickets?: Card[]; [k: string]: unknown };
+
+function parse<T>(v: unknown): T | null {
+  if (v == null) return null;
+  if (typeof v !== "string") return v as T;
+  try { return JSON.parse(v) as T; } catch { return null; }
+}
+
+/** The snapshot Sofia last sent, in the shape the local panel's /api/state gives. */
+export async function GET(req: NextRequest) {
+  const who = await caller(req);
+  if (typeof who !== "string") return who;
+  const ticket = req.nextUrl.searchParams.get("ticket");
+  const [rawState, rawMessages, rawSeen] = await redis.mget<unknown[]>(KEYS.state, KEYS.messages, KEYS.seen);
+  await redis.set(KEYS.viewer, String(Date.now() / 1000), { ex: 120 });
+  const now = Date.now() / 1000;
+  const state = parse<State>(rawState);
+  const seen = Number(rawSeen) || 0;
+  if (!state) return reply({ waiting: true, me: who, now, seen });
+  const messages = parse<Message[]>(rawMessages) ?? [];
+  const connected = now - seen < OFFLINE_SECONDS;
+  const selected = ticket ? (state.tickets ?? []).find((t) => t.id === ticket) ?? null : null;
+  const feed = (ticket
+    ? messages.filter((m) => m.ticket === ticket || (selected?.thread && m.thread === selected.thread))
+    : messages.filter((m) => !m.thread && !m.ticket)
+  ).slice(-FEED);
+  return reply({ ...state, now, seen, connected, alive: Boolean(state.alive) && connected, me: who, selected, feed });
+}

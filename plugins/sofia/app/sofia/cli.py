@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import config, runner, showcase
+from . import config, relay, runner, showcase
 from .daemon import Sofia
 from .telegram import Telegram, TelegramError
 
@@ -148,6 +148,13 @@ def cmd_doctor(_args):
         check("Python %d.%d" % sys.version_info[:2], sys.version_info >= (3, 8), "нужен Python 3.8 или новее")
     if config.channel(cfg) == "web":
         check("Связь: веб-панель %s" % web_url(cfg), True)
+        if relay.configured(cfg):
+            try:
+                relay.Redis(cfg["relay_url"], cfg["relay_token"]).pipeline(["PING"])
+                check("Панель на Vercel: связь с Upstash%s" % (" · " + cfg["panel_url"] if cfg.get("panel_url") else ""),
+                      True)
+            except Exception as e:
+                check("Панель на Vercel: связь с Upstash", False, "%s — проверьте: sofia relay <файл .env>" % e)
     else:
         check("Telegram настроен", bool(cfg["telegram_token"] and cfg["chat_id"]), "запустите: sofia setup")
     if config.channel(cfg) == "telegram" and cfg["telegram_token"] and cfg["chat_id"]:
@@ -224,6 +231,7 @@ def run_web(cfg):
     except OSError as e:
         sys.exit("Порт %d занят (%s). Другой порт: sofia setup --web --port=8789" % (cfg["web_port"], e))
     print(time.strftime("%Y-%m-%d %H:%M:%S"), "Sofia panel:", web_url(cfg), flush=True)
+    relay.start(chan, cfg)   # the panel on Vercel, when `sofia relay` connected it
     while True:
         try:
             Sofia(config.load_config(), tg=chan).run()
@@ -231,8 +239,8 @@ def run_web(cfg):
             return
         except Exception as e:
             print(time.strftime("%Y-%m-%d %H:%M:%S"), "Sofia crashed:", traceback.format_exc(), flush=True)
-            chan.note("⚠️ София остановилась из-за ошибки: %r\nЗапускаю её снова через 30 секунд. Если сообщение "
-                      "повторяется — подробности в журнале %s" % (e, config.path("logs", "sofia.log")))
+            chan.note("⚠️ Sofia stopped because of an error: %r\nStarting her again in 30 seconds. If this message "
+                      "repeats, the details are in the log %s" % (e, config.path("logs", "sofia.log")))
             time.sleep(30)
 
 
@@ -427,7 +435,41 @@ def cmd_restart(_args):
     print("София перезапущена. Идущие сборки не прерваны: она подхватит их сама.")
 
 
-COMMANDS = {"restart": cmd_restart, "setup": cmd_setup, "doctor": cmd_doctor, "run": cmd_run, "status": cmd_status,
+def cmd_relay(args):
+    """Connect Sofia to her panel on Vercel: `sofia relay <.env from vercel env pull> [panel address]`,
+    `sofia relay off` to disconnect. The Upstash keys are read from the file, never typed or shown."""
+    cfg = config.load_config()
+    if args[:1] == ["off"]:
+        cfg["relay_url"] = cfg["relay_token"] = cfg["panel_url"] = None
+        config.save_config(cfg)
+        print("Панель на Vercel отключена. Перезапустите Софию: sofia restart")
+        return 0
+    if not args:
+        print("sofia relay <файл .env> [адрес панели] — подключить панель на Vercel; sofia relay off — отключить.\n"
+              "Сейчас: " + ("подключена" + (" · " + cfg["panel_url"] if cfg.get("panel_url") else "")
+                            if relay.configured(cfg) else "не подключена"))
+        return 0
+    try:
+        url, token = relay.credentials(relay.read_env(args[0]))
+    except OSError as e:
+        sys.exit("Не могу прочитать %s: %s" % (args[0], e))
+    if not (url and token):
+        sys.exit("В %s нет KV_REST_API_URL / KV_REST_API_TOKEN: подключите Upstash Redis к проекту на Vercel "
+                 "и снова выполните vercel env pull." % args[0])
+    try:
+        relay.Redis(url, token).pipeline(["PING"])
+    except Exception as e:
+        sys.exit("Upstash не отвечает: %s" % e)
+    cfg["relay_url"], cfg["relay_token"] = url, token
+    if len(args) > 1:
+        cfg["panel_url"] = args[1]
+    config.save_config(cfg)
+    print("Панель на Vercel подключена%s. Перезапустите Софию: sofia restart" % (
+        " (" + cfg["panel_url"] + ")" if cfg.get("panel_url") else ""))
+    return 0
+
+
+COMMANDS = {"relay": cmd_relay, "restart": cmd_restart, "setup": cmd_setup, "doctor": cmd_doctor, "run": cmd_run, "status": cmd_status,
             "install": cmd_install, "uninstall": cmd_uninstall, "showcase": showcase.main, "open": cmd_open}
 
 
@@ -439,6 +481,7 @@ def main(argv=None):
               "sofia run        запустить в этом окне\n"
               "sofia install    запустить сейчас и при каждом входе (macOS, Windows)\n"
               "sofia open       открыть веб-панель в браузере\n"
+              "sofia relay      подключить панель на Vercel (файл .env от vercel env pull)\n"
               "sofia restart    перезапустить (после обновления)\n"
               "sofia uninstall  убрать автозапуск\n"
               "sofia status     что сейчас в работе\n"

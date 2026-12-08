@@ -126,16 +126,17 @@ class WebChannel:
             self.pending.append(update)
             self.cond.notify_all()
 
-    def write(self, text, ticket=None, thread=None, attachment=None):
+    def write(self, text, ticket=None, thread=None, attachment=None, by=None):
         """The user wrote (or pressed a control, text = a /command). Commands are not kept in the feed,
-        just as the bot deletes them in Telegram."""
+        just as the bot deletes them in Telegram. `by` = who wrote it, from the Vercel panel's sign-in."""
         text = (text or "").strip()
         with self.cond:
             mid = self._new_id()
             if not text.startswith("/"):
                 shown = text + ("\n📎 " + attachment[1] if attachment else "")
                 self.messages.append({"id": mid, "thread": thread, "ticket": ticket, "from": "user",
-                                      "time": time.time(), "text": shown.strip(), "buttons": []})
+                                      "by": by or None, "time": time.time(), "text": shown.strip(),
+                                      "buttons": []})
                 self._save()
         msg = {"message_id": mid, "chat": {"id": self.chat_id}, "from": {"id": USER_ID, "first_name": "You"},
                "date": int(time.time())}
@@ -465,6 +466,7 @@ main{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(360px,1fr);gap:1
 .msg.user a{color:#fff}
 .msg .when{display:block;font-size:11px;color:var(--muted);margin-top:4px}
 .msg.user .when{color:rgba(255,255,255,.75)}
+.msg .by{display:block;font-size:11.5px;opacity:.85;margin-bottom:2px}
 .msg .mbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;white-space:normal}
 .compose{border-top:1px solid var(--line);padding:10px 12px;display:flex;gap:8px;align-items:flex-end}
 .compose textarea{flex:1;resize:none;border:1px solid var(--line);border-radius:12px;padding:9px 12px;font:inherit;color:var(--ink);background:var(--bg);min-height:42px;max-height:180px}
@@ -608,7 +610,7 @@ function render(){
   if(key !== lastFeed){
     const f = $("#feed"), atBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 60 || !lastFeed;
     lastFeed = key;
-    f.innerHTML = s.feed.length ? s.feed.map(m => `<div class="msg ${m.from==="user" ? "user" : ""}">${linkify(m.text)}${
+    f.innerHTML = s.feed.length ? s.feed.map(m => `<div class="msg ${m.from==="user" ? "user" : ""}">${m.by ? `<b class="by">${esc(m.by)}</b>` : ""}${linkify(m.text)}${
       m.buttons && m.buttons.length ? `<div class="mbtns">${m.buttons.flat().map(b => `<button class="btn small" data-mid="${m.id}" data-data="${esc(b.callback_data)}">${esc(b.text)}</button>`).join("")}</div>` : ""
     }<span class="when">${when(m.time)}</span></div>`).join("") : `<div class="empty">Nothing here yet.</div>`;
     f.querySelectorAll("[data-mid]").forEach(el => el.onclick = () => press(el.dataset.data, +el.dataset.mid));
