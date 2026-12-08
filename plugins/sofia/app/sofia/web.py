@@ -55,7 +55,7 @@ class WebChannel:
             mid = self._new_id()
             self.messages.append({
                 "id": mid, "thread": thread_id, "from": "sofia", "time": time.time(), "silent": bool(silent),
-                "text": (text or "").strip() or "(пусто)",
+                "text": (text or "").strip() or "(empty)",
                 "buttons": [[{"text": t, "callback_data": d}] for t, d in (buttons or [])]})
             self._save()
             return [mid]
@@ -237,7 +237,7 @@ def ticket_card(t, cfg, state, now):
 
 def model_name(value):
     if value is None:
-        return "Claude Code default (%s)" % claude_default_model().replace("стандартная", "standard")
+        return "Claude Code default (%s)" % claude_default_model()
     return dict(MODELS).get(value, value)
 
 

@@ -19,7 +19,9 @@ The user reads ONLY your final message of each turn, in Sofia's chat (Telegram o
 - Never use AskUserQuestion or wait for a click. If you truly cannot continue without the user,
   end the turn with the question in your final message.
 - How to build, what to build, which Flow tools: banner-kit decides (references/mrm-ticket.md).
-- Final message: Russian, plain text, short, no markdown tables. List stand-ins and open gaps.
+- Final message: ENGLISH ONLY, always (a hard rule): whatever language the user writes in, and even where
+  banner-kit or any other skill says to talk to the user in Russian. Every question, report and status
+  line Sofia shows is in English. Plain text, short, no markdown tables. List stand-ins and open gaps.
 - Your turn ends ONLY when the work is finished or you truly need the user. While a subagent or a
   background task is still running, do not write a final message ("waiting for the publisher…"): wait
   for it in the same turn. Sofia reads the end of a turn as the end of your work.
@@ -372,10 +374,10 @@ def transcript_path(session_id):
     return found[0] if found else None
 
 
-ROLES = {"banner-kit-researcher": "исследование бренда", "banner-unit-builder": "сборщик",
-         "banner-set-builder": "сборщик набора", "banner-qa-reviewer": "QA-проверка",
-         "banner-art-director": "арт-директор", "banner-flow-publisher": "публикация во Flow",
-         "banner-learner": "правило в кит"}
+ROLES = {"banner-kit-researcher": "brand research", "banner-unit-builder": "unit builder",
+         "banner-set-builder": "set builder", "banner-qa-reviewer": "QA review",
+         "banner-art-director": "art director", "banner-flow-publisher": "Flow publishing",
+         "banner-learner": "kit rule"}
 
 
 def agents(session_id):
@@ -397,7 +399,7 @@ def agents(session_id):
             st = os.stat(log_path)
         except OSError:
             st = os.stat(meta_path)
-        kind = (meta.get("agentType") or "агент").split(":")[-1]
+        kind = (meta.get("agentType") or "agent").split(":")[-1]
         found.append({"role": ROLES.get(kind, kind), "what": (meta.get("description") or "").strip(),
                       "done": bool(meta.get("finished")),
                       "started": getattr(st, "st_birthtime", st.st_mtime), "last": st.st_mtime})

@@ -41,7 +41,7 @@ class Telegram:
     def send(self, chat_id, text, thread_id=None, reply_to=None, buttons=None, silent=False, keyboard=None):
         """Send text (split into several messages when long). Returns the message ids."""
         ids = []
-        chunks = split_text(text) or ["(пусто)"]
+        chunks = split_text(text) or ["(empty)"]
         for i, chunk in enumerate(chunks):
             markup = None
             if buttons and i == len(chunks) - 1:
