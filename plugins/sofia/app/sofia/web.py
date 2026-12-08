@@ -469,6 +469,7 @@ main{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(360px,1fr);gap:1
 .msg .by{display:block;font-size:11.5px;opacity:.85;margin-bottom:2px}
 .msg .mbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;white-space:normal}
 .compose{border-top:1px solid var(--line);padding:10px 12px;display:flex;gap:8px;align-items:flex-end}
+.compose textarea::placeholder{white-space:nowrap;overflow:hidden}
 .compose textarea{flex:1;resize:none;border:1px solid var(--line);border-radius:12px;padding:9px 12px;font:inherit;color:var(--ink);background:var(--bg);min-height:42px;max-height:180px}
 .compose textarea:focus{outline:2px solid color-mix(in srgb,var(--accent) 40%,transparent);border-color:var(--accent)}
 .file{font-size:12px;color:var(--muted);padding:0 14px 8px;display:none}
@@ -522,6 +523,21 @@ main{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(360px,1fr);gap:1
 const $ = s => document.querySelector(s);
 let S = null, sel = decodeURIComponent(location.hash.slice(1)) || null, file = null, lastFeed = "", lastList = "", busy = false;
 const GROUPS = [["work","🔨 Building"],["you","👀 Waiting for you"],["queue","⏳ Queued"],["new","📥 Not taken yet"],["manual","✋ You handle them"],["done","✅ Approved and closed"]];
+// a placeholder stays on one line: cut to the field's width, with an ellipsis (CSS cannot do it in a textarea)
+let phText = "", phCtx = null;
+function fitPlaceholder(){
+  const el = $("#text"), cs = getComputedStyle(el);
+  const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 2;
+  phCtx = phCtx || document.createElement("canvas").getContext("2d");
+  phCtx.font = cs.font || (cs.fontSize + " " + cs.fontFamily);
+  let text = phText, n = text.length;
+  if(room > 0 && phCtx.measureText(text).width > room){
+    while(n > 1 && phCtx.measureText(text.slice(0, n).trimEnd() + "…").width > room) n--;
+    text = text.slice(0, n).trimEnd() + "…";
+  }
+  el.placeholder = text;
+}
+window.addEventListener("resize", fitPlaceholder);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const linkify = s => esc(s).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)\]]/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
 const hm = t => t ? new Date(t*1000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"}) : "—";
@@ -607,7 +623,8 @@ function render(){
   const fl = $("#feedlink"); fl.textContent = t && t.link ? "Flow ↗" : ""; fl.href = t && t.link ? t.link : "#";
   $("#feedhint").textContent = t ? `${t.label} · ${t.brief_label}. A message here goes to this ticket's session (revisions, answers, “continue”).`
                                  : "Sofia's messages that are not about one ticket. Pick a project on the left to see its progress.";
-  $("#text").placeholder = t ? "Revisions or an answer for “"+t.title+"”…" : "Message to Sofia (she will ask which ticket it is for)…";
+  phText = t ? "Revisions or an answer for “"+t.title+"”…" : "Message to Sofia (she will ask which ticket it is for)…";
+  fitPlaceholder();
   const key = JSON.stringify(s.feed.map(m => [m.id, m.buttons]));
   if(key !== lastFeed){
     const f = $("#feed"), atBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 60 || !lastFeed;

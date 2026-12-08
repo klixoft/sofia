@@ -10,6 +10,21 @@ export function start(me: string): () => void {
   let lastFeed = "", lastList = "", busy = false;
   const GROUPS = [["work", "🔨 Building"], ["you", "👀 Waiting for you"], ["queue", "⏳ Queued"], ["new", "📥 Not taken yet"],
     ["manual", "✋ You handle them"], ["done", "✅ Approved and closed"]];
+  // a placeholder stays on one line: cut to the field's width, with an ellipsis (CSS cannot do it in a textarea)
+  let phText = "", phCtx: any = null;
+  function fitPlaceholder() {
+    const el = $("#text"), cs = getComputedStyle(el);
+    const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 2;
+    phCtx = phCtx || document.createElement("canvas").getContext("2d");
+    phCtx.font = cs.font || (cs.fontSize + " " + cs.fontFamily);
+    let text = phText, n = text.length;
+    if (room > 0 && phCtx.measureText(text).width > room) {
+      while (n > 1 && phCtx.measureText(text.slice(0, n).trimEnd() + "…").width > room) n--;
+      text = text.slice(0, n).trimEnd() + "…";
+    }
+    el.placeholder = text;
+  }
+  window.addEventListener("resize", fitPlaceholder);
   const esc = (s: any) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as any)[c]);
   const linkify = (s: any) => esc(s).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)\]]/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
   const hm = (t: number) => t ? new Date(t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "—";
@@ -105,7 +120,8 @@ export function start(me: string): () => void {
     const fl = $("#feedlink"); fl.textContent = t && t.link ? "Flow ↗" : ""; fl.href = t && t.link ? t.link : "#";
     $("#feedhint").textContent = t ? `${t.label} · ${t.brief_label}. A message here goes to this ticket's session (revisions, answers, “continue”).`
       : "Sofia's messages that are not about one ticket. Pick a project on the left to see its progress.";
-    $("#text").placeholder = t ? "Revisions or an answer for “" + t.title + "”…" : "Message to Sofia (she will ask which ticket it is for)…";
+    phText = t ? "Revisions or an answer for “" + t.title + "”…" : "Message to Sofia (she will ask which ticket it is for)…";
+    fitPlaceholder();
     const key = JSON.stringify(s.feed.map((m: any) => [m.id, m.buttons]));
     if (key !== lastFeed) {
       const f = $("#feed"), atBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 60 || !lastFeed;
@@ -159,5 +175,5 @@ export function start(me: string): () => void {
   }
   load();
   const timer = setInterval(load, 3000);
-  return () => clearInterval(timer);
+  return () => { clearInterval(timer); window.removeEventListener("resize", fitPlaceholder); };
 }
