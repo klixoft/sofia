@@ -2,6 +2,7 @@
 import json
 import os
 import tempfile
+import time
 
 DEFAULTS = {
     "telegram_token": "",
@@ -59,6 +60,9 @@ def path(*parts):
     return os.path.join(home(), *parts)
 
 
+REPLACE_TRIES = 8   # about 1.4 s in all
+
+
 def write_json(file_path, data, private=False):
     """Atomic write, so a crash never leaves half a file."""
     os.makedirs(os.path.dirname(file_path), exist_ok=True)
@@ -67,7 +71,20 @@ def write_json(file_path, data, private=False):
         json.dump(data, f, ensure_ascii=False, indent=2)
     if private:
         os.chmod(tmp, 0o600)
-    os.replace(tmp, file_path)
+    # Windows refuses the swap ("Access is denied") while anything has the file open for a moment: the
+    # panel reading it, an antivirus, OneDrive. It is free again a moment later, so try a few times.
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(tmp, file_path)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                try:
+                    os.unlink(tmp)   # no stray .tmp files next to the state
+                except OSError:
+                    pass
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 def read_json(file_path, default):
