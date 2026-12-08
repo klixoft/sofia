@@ -202,8 +202,9 @@ class Sofia:
                 "(Telegram):\n" + feedback)
             if ticket["id"] in self.procs:
                 return self.say("Got your revisions. I will pass them on as soon as the current step ends.", ticket)
-            return self.say("Got your revisions. I will apply them to the same campaign%s and send the link with the "
-                            "“Approve” button." % (": " + ticket["link"] if ticket.get("link") else ""), ticket)
+            return self.say("Got your revisions. I will apply them to the same campaign%s and %s." % (
+                ": " + ticket["link"] if ticket.get("link") else "",
+                "send the link with the “Approve” button" if self.manual() else "hand it in to MRM again"), ticket)
         ticket.pop("from_mrm", None)
         ticket["last_feedback"] = feedback[:2000]
         ticket.setdefault("inbox", []).append(feedback)
@@ -364,9 +365,10 @@ class Sofia:
             return self.set_mode({"авто": "auto", "ручной": "manual"}.get(arg, arg), ticket)
         cur = self.cfg.get("mode") or "auto"
         return self.say("Mode now: %s.\n🤖 Automatic: I take new tickets myself (proactive at once, RFP "
-                        "once it has brief ready) and apply Rework Needed revisions myself.\n✋ Manual: I only report new tickets and "
-                        "Rework Needed with a button and start what you pick. Your revisions in the "
-                        "topics are applied in both modes." % self.mode_label(),
+                        "once it has brief ready), apply Rework Needed revisions myself and hand finished projects "
+                        "in to MRM myself (link in Deliverables, status to review).\n✋ Manual: I only report new "
+                        "tickets and Rework Needed with a button, start what you pick, and hand in to MRM when you "
+                        "press Approve. Your revisions in the topics are applied in both modes." % self.mode_label(),
                         ticket, buttons=[(("✓ " if m == cur else "") + self.mode_label(m).capitalize(), "mo:" + m)
                                          for m in ("auto", "manual")])
 
@@ -392,7 +394,7 @@ class Sofia:
                     if t["state"] == "queued":
                         taken.append(t["title"])
         return self.say("Mode: 🤖 automatic. I take new tickets myself: proactive at once, RFP once it has brief "
-                        "ready; Rework Needed too.%s" % (
+                        "ready; Rework Needed too. Finished projects go to MRM by themselves.%s" % (
                             ("\nTaking: " + ", ".join(taken)) if taken else ""), ticket)
 
     def model_label(self, value=None, current=False):
@@ -514,13 +516,9 @@ class Sofia:
         elif data.startswith("ap:"):
             t = self.state["tickets"].get(data[3:])
             if t:
-                t["status_only"] = runner.status_only(t)   # decided now: the approval ends the revision
-                t.pop("revision", None)
-                t["state"] = "approved"
-                t["approved_at"] = time.time()
                 self.tg.clear_buttons(self.chat, msg.get("message_id"))
                 note = "Approved"
-                self.hand_in(t)
+                self.approve(t)
         try:
             self.tg.answer_callback(cq["id"], note)
         except TelegramError as e:
@@ -528,11 +526,20 @@ class Sofia:
 
     # ---------- hand-in to MRM ----------
 
-    def hand_in(self, t):
+    def approve(self, t, auto=False):
+        """The user pressed Approve, or (auto mode) a build finished with a link: hand it in to MRM."""
+        t["status_only"] = runner.status_only(t)   # decided now: the approval ends the revision
+        t.pop("revision", None)
+        t["state"] = "approved"
+        t["approved_at"] = time.time()
+        self.hand_in(t, auto)
+
+    def hand_in(self, t, auto=False):
         """Approved: put the Flow link into the ticket's Deliverables, then move it to review."""
         status = config.board_of(self.cfg, t)["done"]
+        head = "Done ✅ Auto mode: handing it in to MRM." if auto else "Approved ✅"
         if not t.get("link"):
-            return self.say("Approved ✅\nThis ticket has no Flow link, so I changed nothing in MRM: "
+            return self.say(head + "\nThis ticket has no Flow link, so I changed nothing in MRM: "
                             "add the link and set the status %s yourself." % status, t)
         key = "handin:" + t["id"]
         if key in self.procs:
@@ -542,8 +549,8 @@ class Sofia:
                                            config.path("runs", t["id"], "handin.json"))
         except OSError as e:
             return self.handin_problem(t, "cannot start Claude Code: %s" % e)
-        self.say("Approved ✅\nLink: %s\n%s %s." % (
-            t["link"], "Same campaign: I leave the link as it is and only move the ticket to" if runner.status_only(t)
+        self.say("%s\nLink: %s\n%s %s." % (
+            head, t["link"], "Same campaign: I leave the link as it is and only move the ticket to" if runner.status_only(t)
             else "Adding it to the ticket's Deliverables and moving the ticket to", status), t)
 
     def finish_handin(self, t, exit_code):
@@ -731,7 +738,7 @@ class Sofia:
             "with revisions. A new message replaces the previous one.\n"
             "⏸ Pause: I take no new tickets, finish started work and apply your revisions. "
             "▶️ Resume: I take new tickets again.\n"
-            "🤖 Auto mode: I take new tickets and Rework Needed myself. ✋ Manual mode: I send them to you with a button "
+            "🤖 Auto mode: I take new tickets and Rework Needed myself and hand finished ones in to MRM. ✋ Manual mode: I send them to you with a button "
             "and start only the ones you pick.\n"
             "The pause and mode buttons are switches: each says what pressing it will do.\n\n"
             "⚠️ Do not delete this message: the buttons live on it. If they are gone, send /keys." % (
@@ -1260,8 +1267,14 @@ class Sofia:
             if text:
                 self.say(text, t)
             return self.mark_manual(t, "you handle this ticket (the session changed nothing)")
-        t["state"] = "review"
         body = text + ("\n\n🔗 " + t["link"] if t.get("link") else "")
+        if not self.manual() and t.get("link"):
+            # auto mode (the user 2026-12-08): a finished project goes to MRM by itself: the link into
+            # Deliverables, the status to the board's `done` (Waiting Review / Ready); no approve button
+            self.say(body + "\n\nRevisions: as text or voice in this topic; I will apply them to the same "
+                     "campaign.", t)
+            return self.approve(t, auto=True)
+        t["state"] = "review"
         self.say(body + "\n\nRevisions: as text or voice in this topic.", t,
                  buttons=[("✅ Approve", "ap:" + t["id"]), ("✋ I'll handle it", "mn:" + t["id"])])
 
