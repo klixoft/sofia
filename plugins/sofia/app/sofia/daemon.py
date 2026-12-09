@@ -27,6 +27,14 @@ NUDGE = ("Sofia (automatic, not the user): your last turn ended WITHOUT the SOFI
          "the subagents' results), finish what is left yourself, and end with the full final message, "
          "the SOFIA_STATUS line and the campaign's PREVIEW link in SOFIA_LINK. Do not end the turn while "
          "a subagent is still running.")
+# the computer restarted under a live run (Windows Update / a restart from the Start menu, 2026-12-08: Tim
+# Hortons in QA review, Nikon): the session's work on disk survives, so the same session goes on once by itself
+REBOOT_NUDGE = ("Sofia (automatic, not the user): the computer RESTARTED while you were working, and every process "
+                "of this session was stopped with it: your subagents, browsers, node / Python steps. The files on "
+                "disk are kept. Check what is done (the project folder, the campaign in Flow, what each subagent "
+                "left), redo what was cut off, finish the work yourself, and end with the full final message, the "
+                "SOFIA_STATUS line and the campaign's PREVIEW link in SOFIA_LINK. Do not end the turn while a "
+                "subagent is still running.")
 
 
 # the coordinator's model (the session `claude -p /banner-kit:banner-brief` runs in; its agents keep the models their
@@ -1017,11 +1025,17 @@ class Sofia:
                 continue
             self.start_run(t, None)
 
-    def start_run(self, t, feedback, nudge=False):
-        resume = bool(t.get("built"))
-        if resume and t.get("revision") and not runner.transcript_path(t.get("session_id")):
+    def start_run(self, t, feedback, nudge=False, reboot=False):
+        resume = bool(t.get("built")) or reboot   # reboot: the same session, even one that built nothing yet
+        if resume and not reboot and t.get("revision") and not runner.transcript_path(t.get("session_id")):
             resume = False   # the old session is gone (another computer, cleaned up): a new one
-        if nudge:
+        if reboot:
+            t["reboot_resumed"] = True   # once per run: dying again is a failure, as before
+        else:
+            t.pop("reboot_resumed", None)
+        if reboot:
+            prompt = REBOOT_NUDGE
+        elif nudge:
             prompt = NUDGE
         elif resume:
             prompt = feedback if t.get("revision") else "Message from the user (Telegram):\n" + feedback
@@ -1281,16 +1295,31 @@ class Sofia:
     # ---------- loop ----------
 
     def adopt(self):
-        """After a restart: keep watching runs that are still alive, flag the ones that died."""
+        """After a restart: keep watching runs that are still alive, flag the ones that died.
+
+        A run the computer's own restart killed goes on by itself in the same session (once per run)."""
+        boot = runner.boot_time()
         for t in self.state["tickets"].values():
             if t.get("root_message") and t["state"] not in ("closed", "backlog", "hold"):
                 self.ensure_topic(t)   # an open project that lived in the group itself: its topic now
             if t["state"] != "running" or t["id"] in self.procs:
                 continue
-            if pid_alive(t.get("pid")):
+            rebooted = bool(boot and t.get("started") and t["started"] < boot)
+            if not rebooted and pid_alive(t.get("pid")):   # after a restart its pid may be another program's
                 self.procs[t["id"]] = None
-            else:
+            elif not (rebooted and self.resume_after_reboot(t)):
                 self.finish_run(t, None)
+
+    def resume_after_reboot(self, t):
+        """The computer restarted under this run: continue the same session. False = report it as before."""
+        if t.get("reboot_resumed") or not t.get("session_id") or not runner.transcript_path(t["session_id"]):
+            return False
+        if t.get("out") and runner.read_result(t["out"]):
+            return False   # it had answered before the restart: that answer counts
+        log("rebooted under", t["title"], "-> resume", t["session_id"])
+        self.say("🔄 The PC restarted in the middle of this run; I am continuing the same session from where it stopped.", t)
+        self.start_run(t, None, reboot=True)
+        return True
 
     def tick(self, tg_timeout=20):
         try:

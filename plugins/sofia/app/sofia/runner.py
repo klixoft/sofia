@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 
 from .config import board_of, boards, mrm_id
 
@@ -283,6 +284,27 @@ def pid_alive(pid):
         return True
     except (OSError, TypeError):
         return False
+
+
+def boot_time():
+    """When this computer last started (epoch seconds), or None when the system does not say.
+
+    Windows: GetTickCount64 (milliseconds since the start; a Fast Startup shutdown does not reset it, a restart
+    does); Linux: /proc/uptime; macOS: sysctl kern.boottime."""
+    try:
+        if WINDOWS:
+            import ctypes
+            ticks = ctypes.windll.kernel32.GetTickCount64
+            ticks.restype = ctypes.c_ulonglong
+            return time.time() - ticks() / 1000.0
+        if os.path.exists("/proc/uptime"):
+            with open("/proc/uptime") as f:
+                return time.time() - float(f.read().split()[0])
+        out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=5).stdout
+        m = re.search(r"\bsec\s*=\s*(\d+)", out)   # { sec = 1765190000, usec = 0 } Mon Dec  8 …
+        return float(m.group(1)) if m else None
+    except Exception:
+        return None
 
 
 def kill_tree(pid):
