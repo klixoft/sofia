@@ -1,20 +1,21 @@
 "use client";
 
 import { useEffect } from "react";
+import type { Member } from "@/auth";
 import { MARKUP } from "@/lib/markup";
 
-/** The local panel's page, driven by the same script (lib/panel-client.ts) against this site's API. */
-export default function Panel({ email }: { email: string }) {
+/** The panel's page: the markup, driven by lib/panel-client.ts against this site's API. */
+export default function Panel({ user }: { user: Member }) {
   useEffect(() => {
     let stop: (() => void) | undefined;
     let gone = false;
     import("@/lib/panel-client").then((m) => {
-      if (!gone) stop = m.start(email);
+      if (!gone) stop = m.start(user);
     });
     return () => {
       gone = true;
       stop?.();
     };
-  }, [email]);
+  }, [user]);
   return <div dangerouslySetInnerHTML={{ __html: MARKUP }} />;
 }

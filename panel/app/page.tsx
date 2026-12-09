@@ -1,11 +1,11 @@
 import { redirect } from "next/navigation";
-import { member } from "@/auth";
+import { profile } from "@/auth";
 import Panel from "./Panel";
 
 export const dynamic = "force-dynamic";
 
 export default async function Page() {
-  const email = await member();
-  if (!email) redirect("/api/auth/signin");
-  return <Panel email={email} />;
+  const user = await profile();
+  if (!user) redirect("/api/auth/signin");
+  return <Panel user={user} />;
 }

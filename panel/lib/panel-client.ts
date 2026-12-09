@@ -14,10 +14,12 @@ const COLUMNS: Column[] = [
 ];
 const SEEN_KEY = "sofia:notices-seen";
 
-export function start(me: string): () => void {
+type Me = { email: string; name: string; image: string };
+
+export function start(me: Me): () => void {
   const $ = (s: string) => document.querySelector(s) as any;
   let S: any = null, sel: string | null = decodeURIComponent(location.hash.slice(1)) || null, file: File | null = null;
-  let lastFeed = "", lastBoard = "", lastNotices = "", busy = false, noticesOpen = false;
+  let lastFeed = "", lastBoard = "", lastNotices = "", lastModels = "", busy = false, noticesOpen = false, modelsOpen = false;
   // a placeholder stays on one line: cut to the field's width, with an ellipsis (CSS cannot do it in a textarea)
   let phText = "", phCtx: any = null;
   function fitPlaceholder() {
@@ -135,9 +137,25 @@ export function start(me: string): () => void {
     if (S && !S.waiting) notices(S.notices || []);
   }
 
+  // the signed-in person: their photo from the sign-in (Google, Microsoft), or their initials
+  function avatar() {
+    const el = $("#me"), who = me.name || me.email;
+    const letters = (me.name ? me.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("") : me.email.slice(0, 1)).toUpperCase();
+    el.title = me.name ? me.name + " · " + me.email : me.email;
+    el.textContent = letters;
+    if (!me.image) return;
+    const img = new Image();
+    img.alt = who; img.referrerPolicy = "no-referrer";
+    img.onload = () => { el.textContent = ""; el.appendChild(img); };
+    img.src = me.image;
+  }
+  avatar();
+  function toggleModels(open: boolean) {
+    modelsOpen = open; $("#modelmenu").hidden = !open; $("#model").setAttribute("aria-expanded", String(open));
+  }
+
   function render() {
     const s = S;
-    $("#me").textContent = me;
     if (s.waiting) {
       $("#alive").className = "down"; $("#status").textContent = "Not connected";
       $("#banners").innerHTML = `<div class="banner warn">Sofia has not connected to this panel yet. On her computer: <code>sofia relay &lt;.env file&gt;</code>, then <code>sofia restart</code>.</div>`;
@@ -152,10 +170,13 @@ export function start(me: string): () => void {
     pb.title = s.paused ? "Take new tickets again" : "Take no new tickets: Sofia finishes what she started and still applies your revisions";
     pb.onclick = () => command(s.paused ? "/ready" : "/pause");
     document.querySelectorAll<HTMLButtonElement>(".seg button").forEach((b) => { b.classList.toggle("on", b.dataset.mode === s.mode); b.onclick = () => { if (b.dataset.mode !== s.mode) command("/" + b.dataset.mode); }; });
-    const m = $("#model");
-    if (document.activeElement !== m) {
-      m.innerHTML = s.models.map((x: any) => `<option value="${esc(x.value)}">Coordinator: ${esc(x.label)}</option>`).join("");
-      m.value = s.model || "default";
+    const current = s.model || "default";
+    const picked = s.models.find((x: any) => x.value === current);
+    $("#modelname").textContent = "Coordinator: " + (picked ? picked.label : current);
+    const options = s.models.map((x: any) => `<button role="option" aria-selected="${x.value === current}" data-model="${esc(x.value)}">${esc(x.label)}</button>`).join("");
+    if (options !== lastModels) {
+      lastModels = options; $("#modelmenu").innerHTML = options;
+      $("#modelmenu").querySelectorAll("[data-model]").forEach((el: any) => el.onclick = () => { toggleModels(false); if (el.dataset.model !== current) press("md:" + el.dataset.model, null); });
     }
     let b = "";
     if (!s.connected) b += `<div class="banner bad">Sofia is offline${s.seen ? " since " + esc(when(s.seen)) : ""}: her computer is off or asleep, or Sofia is stopped. What you send now waits until she is back.</div>`;
@@ -199,12 +220,18 @@ export function start(me: string): () => void {
   }
 
   $("#check").onclick = () => { command("/list"); toast("Checking MRM… new tickets appear in To do"); };
-  $("#model").onchange = (e: any) => press("md:" + e.target.value, null);
+  $("#model").onclick = (e: any) => { e.stopPropagation(); toggleModels(!modelsOpen); };
   $("#close").onclick = () => select(null);
   $("#scrim").onclick = () => select(null);
   $("#bell").onclick = (e: any) => { e.stopPropagation(); toggleNotices(!noticesOpen); };
-  const onDocClick = (e: any) => { if (noticesOpen && !e.target.closest("#notices")) toggleNotices(false); };
-  const onKey = (e: KeyboardEvent) => { if (e.key !== "Escape") return; if (noticesOpen) toggleNotices(false); else if (sel) select(null); };
+  const onDocClick = (e: any) => {
+    if (noticesOpen && !e.target.closest("#notices")) toggleNotices(false);
+    if (modelsOpen && !e.target.closest("#modelmenu")) toggleModels(false);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    if (modelsOpen) { toggleModels(false); $("#model").focus(); } else if (noticesOpen) toggleNotices(false); else if (sel) select(null);
+  };
   document.addEventListener("click", onDocClick);
   document.addEventListener("keydown", onKey);
   $("#attach").onclick = () => $("#fileinput").click();
