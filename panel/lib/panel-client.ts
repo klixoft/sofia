@@ -145,7 +145,7 @@ export function start(me: string): () => void {
       return;
     }
     $("#alive").className = !s.alive ? "down" : s.paused ? "paused" : "";
-    $("#status").textContent = !s.connected ? "Offline" : !s.alive ? "Not responding" : s.paused ? "Paused" : "Online";
+    $("#status").textContent = !s.connected ? "Offline" : !s.alive ? "Not responding" : s.paused ? "Paused" : "";   // online: the green dot on the logo says it
     const why = ({ limit: "Claude usage limit reached", user: "by you", sofia: "stopped after a failure" } as any)[s.paused_by] || "";
     const pb = $("#pause");
     pb.textContent = s.paused ? "Resume" : "Pause";
