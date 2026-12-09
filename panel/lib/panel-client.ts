@@ -1,15 +1,23 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// The local panel's script (plugins/sofia/app/sofia/web.py, PAGE), ported for the panel on Vercel. Differences:
-// files go to Vercel Blob first; the banners say when Sofia's computer is offline; a team member's messages
-// show who wrote them; the signed-in address is in the header.
+// The web panel's script: a board of project cards in four columns, and a drawer with one project's chat that
+// opens when a card is clicked. There is no general channel: what Sofia says about no one ticket is under the bell.
+// Files go to Vercel Blob first; the banners say when Sofia's computer is offline; a team member's messages show
+// who wrote them; the signed-in address is in the header.
 import { upload } from "@vercel/blob/client";
+
+type Column = { key: string; title: string; groups: string[]; empty: string };
+const COLUMNS: Column[] = [
+  { key: "todo", title: "To do", groups: ["new", "queue", "manual"], empty: "No tickets are waiting. Check MRM to look for new ones." },
+  { key: "work", title: "Building", groups: ["work"], empty: "Sofia is not building anything right now." },
+  { key: "you", title: "Needs you", groups: ["you"], empty: "Nothing is waiting for your answer or review." },
+  { key: "done", title: "Done", groups: ["done"], empty: "Approved projects appear here." },
+];
+const SEEN_KEY = "sofia:notices-seen";
 
 export function start(me: string): () => void {
   const $ = (s: string) => document.querySelector(s) as any;
   let S: any = null, sel: string | null = decodeURIComponent(location.hash.slice(1)) || null, file: File | null = null;
-  let lastFeed = "", lastList = "", busy = false;
-  const GROUPS = [["work", "🔨 Building"], ["you", "👀 Waiting for you"], ["queue", "⏳ Queued"], ["new", "📥 Not taken yet"],
-    ["manual", "✋ You handle them"], ["done", "✅ Approved and closed"]];
+  let lastFeed = "", lastBoard = "", lastNotices = "", busy = false, noticesOpen = false;
   // a placeholder stays on one line: cut to the field's width, with an ellipsis (CSS cannot do it in a textarea)
   let phText = "", phCtx: any = null;
   function fitPlaceholder() {
@@ -27,8 +35,10 @@ export function start(me: string): () => void {
   window.addEventListener("resize", fitPlaceholder);
   const esc = (s: any) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as any)[c]);
   const linkify = (s: any) => esc(s).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)\]]/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+  const plain = (s: any) => String(s ?? "").replace(/^[^\p{L}\p{N}]+/u, "");   // Sofia's button texts start with an emoji
   const hm = (t: number) => t ? new Date(t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "—";
   const when = (t: number) => { const d = new Date(t * 1000), now = new Date(); return d.toDateString() === now.toDateString() ? hm(t) : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + " " + hm(t); };
+  const due = (d: string) => { const x = new Date(d); return isNaN(+x) ? d : x.toLocaleDateString("en-GB", { day: "numeric", month: "short" }); };
   function toast(t: string) { if (!t) return; const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 2600); }
   async function api(path: string, body?: any) {
     const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Sofia": "1" }, body: JSON.stringify(body) } : { cache: "no-store" });
@@ -44,21 +54,101 @@ export function start(me: string): () => void {
     soon();
   }
   function soon() { setTimeout(load, 1500); setTimeout(load, 4000); }
-  function select(id: string | null) { sel = id; history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname); lastFeed = ""; load(); }
+  function select(id: string | null) {
+    sel = id; history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname + location.search);
+    lastFeed = ""; lastBoard = "";
+    if (id) { const t = S && S.tickets && S.tickets.find((x: any) => x.id === id); if (t) drawer(t, []); }
+    else closeDrawer();
+    load();
+  }
+
+  const tagsOf = (t: any) => [
+    `<span class="tag ${t.brief}">${esc(t.brief_label)}</span>`,
+    t.rework ? `<span class="tag rework">Rework</span>` : "",
+    t.board ? `<span class="tag">${esc(t.board)}</span>` : "",
+    t.priority && /urgent|high/i.test(t.priority) ? `<span class="tag prio">${esc(t.priority)}</span>` : "",
+  ].filter(Boolean).join("");
+  const statusOf = (t: any) => t.state === "running"
+    ? `Building for ${t.minutes ?? 0} min${t.quiet ? `, quiet for ${t.quiet} min` : ""}`
+    : t.label;
+  const tone = (t: any) => t.state === "failed" ? "failed" : t.group;
+
+  function card(t: any) {
+    const main = t.actions.filter((a: any) => a.style === "primary");
+    const acts = main.map((a: any) => `<button class="btn small primary" data-tid="${esc(t.id)}" data-act="${t.actions.indexOf(a)}">${esc(plain(a.text))}</button>`).join("");
+    const step = t.state === "running" && t.progress ? `<p class="step">${esc(t.progress.split("\n")[0])}</p>` : "";
+    return `<article class="card ${tone(t)} ${sel === t.id ? "sel" : ""}" data-id="${esc(t.id)}" tabindex="0" role="button" aria-label="Open the chat for ${esc(t.title)}">
+      <div class="tags">${tagsOf(t)}${t.due ? `<span class="due">Due ${esc(due(t.due))}</span>` : ""}</div>
+      <h3>${esc(t.title)}</h3>
+      <p class="state"><i></i>${esc(statusOf(t))}</p>${step}
+      ${acts || t.link ? `<div class="foot">${acts}${t.link ? `<a class="flow" href="${esc(t.link)}" target="_blank" rel="noopener">Open in Flow</a>` : ""}</div>` : ""}
+    </article>`;
+  }
+
+  function drawer(t: any, feed: any[]) {
+    const d = $("#drawer");
+    d.classList.add("open"); d.setAttribute("aria-hidden", "false"); $("#scrim").classList.add("open");
+    d.dataset.tone = tone(t);
+    $("#dtitle").textContent = t.title;
+    $("#dtags").innerHTML = tagsOf(t) + (t.due ? `<span class="due">Due ${esc(due(t.due))}</span>` : "");
+    $("#dstatus").innerHTML = `<i></i>${esc(statusOf(t))}${t.state === "running" && t.progress ? `<span>${esc(t.progress.split("\n")[0])}</span>` : ""}`;
+    const fl = $("#dlink"); fl.textContent = t.link ? "Open in Flow" : ""; if (t.link) fl.href = t.link; else fl.removeAttribute("href");
+    const acts = t.actions.map((a: any, i: number) => `<button class="btn small ${a.style}" data-act="${i}">${esc(plain(a.text))}</button>`).join("");
+    if ($("#dacts").innerHTML !== acts) {
+      $("#dacts").innerHTML = acts;
+      $("#dacts").querySelectorAll("[data-act]").forEach((el: any) => el.onclick = () => { const a = t.actions[+el.dataset.act]; press(a.data, null, a.confirm); });
+    }
+    phText = "Revisions or an answer for “" + t.title + "”…";
+    fitPlaceholder();
+    const key = t.id + JSON.stringify(feed.map((m: any) => [m.id, m.buttons]));
+    if (key !== lastFeed) {
+      const f = $("#feed"), atBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 60 || !lastFeed.startsWith(t.id);
+      lastFeed = key;
+      f.innerHTML = feed.length ? feed.map(message).join("")
+        : `<div class="empty">No messages about this project yet.<br>Write your revisions or an answer below and Sofia passes them to its session.</div>`;
+      f.querySelectorAll("[data-mid]").forEach((el: any) => el.onclick = () => press(el.dataset.data, +el.dataset.mid));
+      if (atBottom) f.scrollTop = f.scrollHeight;
+    }
+  }
+  function closeDrawer() {
+    const d = $("#drawer"); d.classList.remove("open"); d.setAttribute("aria-hidden", "true"); $("#scrim").classList.remove("open");
+  }
+  const message = (m: any) => `<div class="msg ${m.from === "user" ? "user" : ""}">${m.by ? `<b class="by">${esc(m.by)}</b>` : ""}${linkify(m.text)}${
+    m.buttons && m.buttons.length ? `<div class="mbtns">${m.buttons.flat().map((b: any) => `<button class="btn small" data-mid="${m.id}" data-data="${esc(b.callback_data)}">${esc(plain(b.text))}</button>`).join("")}</div>` : ""
+  }<span class="when">${when(m.time)}</span></div>`;
+
+  function notices(list: any[]) {
+    const seen = +(localStorage.getItem(SEEN_KEY) || 0);
+    const fresh = list.filter((m) => m.time > seen).length;
+    if (noticesOpen && list.length) localStorage.setItem(SEEN_KEY, String(list[list.length - 1].time));
+    const n = $("#belln"); n.textContent = fresh && !noticesOpen ? String(fresh) : ""; n.hidden = !fresh || noticesOpen;
+    const key = JSON.stringify(list.map((m) => [m.id, m.buttons]));
+    if (key === lastNotices) return;
+    lastNotices = key;
+    const box = $("#noticelist");
+    box.innerHTML = list.length ? list.slice().reverse().map(message).join("")
+      : `<div class="empty">Nothing yet. Sofia writes here when something is not about one project: a failed MRM check, a usage limit, a pause.</div>`;
+    box.querySelectorAll("[data-mid]").forEach((el: any) => el.onclick = () => press(el.dataset.data, +el.dataset.mid));
+  }
+  function toggleNotices(open: boolean) {
+    noticesOpen = open; $("#notices").hidden = !open; $("#bell").setAttribute("aria-expanded", String(open));
+    if (S && !S.waiting) notices(S.notices || []);
+  }
 
   function render() {
     const s = S;
     $("#me").textContent = me;
     if (s.waiting) {
-      $("#alive").className = "down";
+      $("#alive").className = "down"; $("#status").textContent = "Not connected";
       $("#banners").innerHTML = `<div class="banner warn">Sofia has not connected to this panel yet. On her computer: <code>sofia relay &lt;.env file&gt;</code>, then <code>sofia restart</code>.</div>`;
-      $("#list").innerHTML = `<div class="empty">Waiting for Sofia…</div>`;
+      $("#board").innerHTML = `<div class="empty wide">Waiting for Sofia…</div>`;
       return;
     }
-    const dot = $("#alive"); dot.className = !s.alive ? "down" : s.paused ? "paused" : "";
+    $("#alive").className = !s.alive ? "down" : s.paused ? "paused" : "";
+    $("#status").textContent = !s.connected ? "Offline" : !s.alive ? "Not responding" : s.paused ? "Paused" : "Online";
     const why = ({ limit: "Claude usage limit reached", user: "by you", sofia: "stopped after a failure" } as any)[s.paused_by] || "";
     const pb = $("#pause");
-    pb.innerHTML = s.paused ? "▶️ Resume" : "⏸ Pause";
+    pb.textContent = s.paused ? "Resume" : "Pause";
     pb.title = s.paused ? "Take new tickets again" : "Take no new tickets: Sofia finishes what she started and still applies your revisions";
     pb.onclick = () => command(s.paused ? "/ready" : "/pause");
     document.querySelectorAll<HTMLButtonElement>(".seg button").forEach((b) => { b.classList.toggle("on", b.dataset.mode === s.mode); b.onclick = () => { if (b.dataset.mode !== s.mode) command("/" + b.dataset.mode); }; });
@@ -68,86 +158,59 @@ export function start(me: string): () => void {
       m.value = s.model || "default";
     }
     let b = "";
-    if (!s.connected) b += `<div class="banner bad">⚠️ Sofia is offline${s.seen ? " since " + esc(when(s.seen)) : ""}: her computer is off or asleep, or Sofia is stopped. What you send now waits until she is back.</div>`;
-    else if (!s.alive) b += `<div class="banner bad">⚠️ Sofia's computer is online but her dispatcher is not responding. On that computer: <code>sofia restart</code></div>`;
-    if (s.paused) b += `<div class="banner warn">⏸ Paused (${esc(why)}): no new tickets${s.paused_by === "user" ? "; started work is finished and your revisions are applied" : ""}. Press “Resume” to go on.</div>`;
+    if (!s.connected) b += `<div class="banner bad">Sofia is offline${s.seen ? " since " + esc(when(s.seen)) : ""}: her computer is off or asleep, or Sofia is stopped. What you send now waits until she is back.</div>`;
+    else if (!s.alive) b += `<div class="banner bad">Sofia's computer is online but her dispatcher is not responding. On that computer: <code>sofia restart</code></div>`;
+    if (s.paused) b += `<div class="banner warn">Paused (${esc(why)}): no new tickets${s.paused_by === "user" ? "; started work is finished and your revisions are applied" : ""}. Press “Resume” to go on.</div>`;
     if (s.poll_error) b += `<div class="banner bad">MRM did not answer: ${esc(s.poll_error)}</div>`;
     if ($("#banners").innerHTML !== b) $("#banners").innerHTML = b;
-    const c = (g: string) => s.tickets.filter((t: any) => t.group === g).length;
+
     const running = s.tickets.filter((t: any) => t.state === "running").length;
-    $("#strip").innerHTML = [
-      [s.paused ? "⏸ Paused" : "▶ Running", s.mode === "manual" ? "✋ manual mode" : "🤖 auto mode"],
-      [running + " / " + s.max_parallel, "building (limit for auto starts)"],
-      [c("you"), "waiting for your answer or review"],
-      [c("queue"), "queued"],
-      [c("new"), "not taken yet"],
-    ].map(([v, l]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("");
-
-    const showDone = $("#showdone").checked;
-    let html = "";
-    for (const [g, label] of GROUPS) {
-      if (g === "done" && !showDone) continue;
-      const ts = s.tickets.filter((t: any) => t.group === g);
-      if (!ts.length) continue;
-      html += `<div class="group">${label} <span class="n">${ts.length}</span>${g === "new" && ts.length > 1 ? `<button class="btn small" data-press="takeall">Take all</button>` : ""}</div>`;
-      for (const t of ts) {
-        const st = t.state === "failed" ? "failed" : g;
-        const tags = [`<span class="tag state-${st}">${esc(t.label)}</span>`,
-          `<span class="tag ${t.brief}">${esc(t.brief_label)}</span>`,
-          t.rework ? `<span class="tag rework">Rework Needed</span>` : "",
-          t.board ? `<span class="tag">${esc(t.board)}</span>` : "",
-          t.priority ? `<span>${esc(t.priority)}</span>` : "",
-          t.due ? `<span>due ${esc(t.due)}</span>` : ""].filter(Boolean).join("");
-        const prog = t.state === "running" ? `⏳ ${t.minutes} min${t.quiet ? " · quiet " + t.quiet + " min" : ""}${t.progress ? " · " + esc(t.progress.split("\n")[0]) : ""}` : "";
-        const acts = t.actions.map((a: any, i: number) => `<button class="btn small ${a.style}" data-tid="${esc(t.id)}" data-act="${i}">${esc(a.text)}</button>`).join("");
-        html += `<div class="card ${sel === t.id ? "sel" : ""}" data-id="${esc(t.id)}">
-          <div class="dot ${st}"></div><div class="title">${esc(t.title)}</div>
-          <div>${t.link ? `<a class="flow" href="${esc(t.link)}" target="_blank" rel="noopener">Flow ↗</a>` : ""}</div>
-          <div class="meta">${tags}</div>${prog ? `<div class="prog">${prog}</div>` : ""}
-          ${acts ? `<div class="acts">${acts}</div>` : ""}</div>`;
-      }
+    const html = COLUMNS.map((col) => {
+      const ts = s.tickets.filter((t: any) => col.groups.includes(t.group));
+      const untaken = ts.filter((t: any) => t.group === "new").length;
+      const count = col.key === "work" ? `${running} of ${s.max_parallel}` : String(ts.length);
+      return `<section class="col ${col.key}" aria-label="${col.title}">
+        <header><h2>${col.title}</h2><span class="n">${count}</span>${col.key === "todo" && untaken > 1 ? `<button class="btn small" data-press="takeall">Take all</button>` : ""}</header>
+        <div class="cards">${ts.length ? ts.map(card).join("") : `<p class="none">${col.empty}</p>`}</div>
+      </section>`;
+    }).join("");
+    if (html !== lastBoard) {
+      lastBoard = html;
+      const board = $("#board"), tops = [...board.querySelectorAll(".cards")].map((el: any) => el.scrollTop);
+      board.innerHTML = html;
+      board.querySelectorAll(".cards").forEach((el: any, i: number) => { el.scrollTop = tops[i] || 0; });
+      board.querySelectorAll(".card").forEach((el: any) => {
+        el.onclick = (e: any) => { if (e.target.closest("button,a")) return; select(el.dataset.id); };
+        el.onkeydown = (e: any) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); select(el.dataset.id); } };
+      });
+      board.querySelectorAll("[data-act]").forEach((el: any) => el.onclick = () => { const t = s.tickets.find((x: any) => x.id === el.dataset.tid); const a = t.actions[+el.dataset.act]; press(a.data, null, a.confirm); });
+      board.querySelectorAll("[data-press]").forEach((el: any) => el.onclick = () => press(el.dataset.press, null, "Take every ticket that is not taken yet?"));
     }
-    html = html || `<div class="empty">No active projects.<br>Press “Check MRM now” to look for new tickets.</div>`;
-    if (html !== lastList) { lastList = html; $("#list").innerHTML = html; }
-    $("#list").querySelectorAll(".card").forEach((el: any) => el.onclick = (e: any) => { if (e.target.closest("button,a")) return; select(el.dataset.id === sel ? null : el.dataset.id); });
-    $("#list").querySelectorAll("[data-act]").forEach((el: any) => el.onclick = () => { const t = s.tickets.find((x: any) => x.id === el.dataset.tid) || s.selected; const a = t.actions[+el.dataset.act]; press(a.data, null, a.confirm); });
-    $("#list").querySelectorAll("[data-press]").forEach((el: any) => el.onclick = () => press(el.dataset.press, null, "Take every ticket that is not taken yet?"));
-
-    const t = s.selected;
-    $("#feedtitle").textContent = t ? t.title : "General";
-    $("#back").style.display = t ? "inline-flex" : "none";
-    const fl = $("#feedlink"); fl.textContent = t && t.link ? "Flow ↗" : ""; fl.href = t && t.link ? t.link : "#";
-    $("#feedhint").textContent = t ? `${t.label} · ${t.brief_label}. A message here goes to this ticket's session (revisions, answers, “continue”).`
-      : "Sofia's messages that are not about one ticket. Pick a project on the left to see its progress.";
-    phText = t ? "Revisions or an answer for “" + t.title + "”…" : "Message to Sofia (she will ask which ticket it is for)…";
-    fitPlaceholder();
-    const key = JSON.stringify(s.feed.map((m: any) => [m.id, m.buttons]));
-    if (key !== lastFeed) {
-      const f = $("#feed"), atBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 60 || !lastFeed;
-      lastFeed = key;
-      f.innerHTML = s.feed.length ? s.feed.map((m: any) => `<div class="msg ${m.from === "user" ? "user" : ""}">${m.by ? `<b class="by">${esc(m.by)}</b>` : ""}${linkify(m.text)}${
-        m.buttons && m.buttons.length ? `<div class="mbtns">${m.buttons.flat().map((b: any) => `<button class="btn small" data-mid="${m.id}" data-data="${esc(b.callback_data)}">${esc(b.text)}</button>`).join("")}</div>` : ""
-      }<span class="when">${when(m.time)}</span></div>`).join("") : `<div class="empty">Nothing here yet.</div>`;
-      f.querySelectorAll("[data-mid]").forEach((el: any) => el.onclick = () => press(el.dataset.data, +el.dataset.mid));
-      if (atBottom) f.scrollTop = f.scrollHeight;
-    }
+    notices(s.notices || []);
+    if (sel && s.selected) drawer(s.selected, s.feed || []);
+    else if (sel && !s.selected) { sel = null; closeDrawer(); }   // the ticket is gone
   }
 
   async function load() {
     if (busy) return; busy = true;
     try { S = await api("/api/state" + (sel ? "?ticket=" + encodeURIComponent(sel) : "")); render(); }
-    catch (e: any) { $("#alive").className = "down"; $("#banners").innerHTML = `<div class="banner bad">⚠️ No connection to the panel (${esc(e.message)}). Check your internet connection.</div>`; }
+    catch (e: any) { $("#alive").className = "down"; $("#status").textContent = "No connection"; $("#banners").innerHTML = `<div class="banner bad">No connection to the panel (${esc(e.message)}). Check your internet connection.</div>`; }
     finally { busy = false; }
   }
 
-  $("#check").onclick = () => { command("/list"); toast("Checking MRM… the result will appear in General"); };
+  $("#check").onclick = () => { command("/list"); toast("Checking MRM… new tickets appear in To do"); };
   $("#model").onchange = (e: any) => press("md:" + e.target.value, null);
-  $("#showdone").onchange = render;
-  $("#back").onclick = () => select(null);
+  $("#close").onclick = () => select(null);
+  $("#scrim").onclick = () => select(null);
+  $("#bell").onclick = (e: any) => { e.stopPropagation(); toggleNotices(!noticesOpen); };
+  const onDocClick = (e: any) => { if (noticesOpen && !e.target.closest("#notices")) toggleNotices(false); };
+  const onKey = (e: KeyboardEvent) => { if (e.key !== "Escape") return; if (noticesOpen) toggleNotices(false); else if (sel) select(null); };
+  document.addEventListener("click", onDocClick);
+  document.addEventListener("keydown", onKey);
   $("#attach").onclick = () => $("#fileinput").click();
   $("#fileinput").onchange = (e: any) => {
     file = e.target.files[0] || null; const fb = $("#filebox"); fb.style.display = file ? "block" : "none";
-    fb.innerHTML = file ? "📎 " + esc(file.name) + ' <a href="#" id="unfile">remove</a>' : "";
+    fb.innerHTML = file ? "Attached: " + esc(file.name) + ' <a href="#" id="unfile">remove</a>' : "";
     if (file) $("#unfile").onclick = (ev: any) => { ev.preventDefault(); file = null; $("#fileinput").value = ""; fb.style.display = "none"; };
   };
   const ta = $("#text");
@@ -156,9 +219,8 @@ export function start(me: string): () => void {
   $("#send").onclick = send;
   async function send() {
     const text = ta.value.trim();
-    if (!text && !file) return;
+    if (!sel || (!text && !file)) return;
     const body: any = { text, ticket: sel, thread: S && S.selected ? S.selected.thread : null };
-    if (text.startsWith("/") && !file) { await command(text.split(/\s+/).slice(0, 2).join(" ")); ta.value = ""; return; }
     $("#send").disabled = true;
     try {
       if (file) {
@@ -174,5 +236,8 @@ export function start(me: string): () => void {
   }
   load();
   const timer = setInterval(load, 3000);
-  return () => { clearInterval(timer); window.removeEventListener("resize", fitPlaceholder); };
+  return () => {
+    clearInterval(timer); window.removeEventListener("resize", fitPlaceholder);
+    document.removeEventListener("click", onDocClick); document.removeEventListener("keydown", onKey);
+  };
 }

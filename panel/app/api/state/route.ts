@@ -6,6 +6,7 @@ export const dynamic = "force-dynamic";
 
 const OFFLINE_SECONDS = 60;   // Sofia writes sofia:seen at least every ~25 s
 const FEED = 150;
+const NOTICES = 30;
 
 type Message = { id: number; thread: number | null; ticket?: string | null; [k: string]: unknown };
 type Card = { id: string; thread: number | null; [k: string]: unknown };
@@ -31,9 +32,10 @@ export async function GET(req: NextRequest) {
   const messages = parse<Message[]>(rawMessages) ?? [];
   const connected = now - seen < OFFLINE_SECONDS;
   const selected = ticket ? (state.tickets ?? []).find((t) => t.id === ticket) ?? null : null;
-  const feed = (ticket
-    ? messages.filter((m) => m.ticket === ticket || (selected?.thread && m.thread === selected.thread))
-    : messages.filter((m) => !m.thread && !m.ticket)
-  ).slice(-FEED);
-  return reply({ ...state, now, seen, connected, alive: Boolean(state.alive) && connected, me: who, selected, feed });
+  // the board shows no feed until a card is opened; what Sofia says about no one ticket goes to the notices
+  const feed = ticket
+    ? messages.filter((m) => m.ticket === ticket || (selected?.thread && m.thread === selected.thread)).slice(-FEED)
+    : [];
+  const notices = messages.filter((m) => !m.thread && !m.ticket && m.from !== "user").slice(-NOTICES);
+  return reply({ ...state, now, seen, connected, alive: Boolean(state.alive) && connected, me: who, selected, feed, notices });
 }
