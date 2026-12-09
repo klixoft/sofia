@@ -60,6 +60,7 @@ def pid_alive(pid):
     return runner.pid_alive(pid)
 
 
+USER_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)   # MRM's whoami id
 NOT_YOURS = re.compile(r"not_yours|aren't this ticket's designer|not this ticket's designer", re.I)
 # the user's own words that he handles a ticket himself (a session's `manual` is trusted only with them,
 # for a campaign Sofia built: OpenAI Six Nations 2026-11-24, «утверждаю как есть» became «ведёте вы»)
@@ -770,11 +771,16 @@ class Sofia:
         result = runner.read_result(out)
         answer = (result or {}).get("structured_output") or {}
         tickets, me = answer.get("tickets"), answer.get("me")
-        if tickets is None or not me:
+        # `me` must be MRM's user id (a UUID): a session without the MRM connector wrote its excuse there
+        # ("unavailable: the MRM connector … is not loaded", tickets []) and passed as "0 tickets" (2026-12-09 07:14)
+        if tickets is None or not isinstance(me, str) or not USER_ID.fullmatch(me.strip()):
             why = (result or {}).get("result") or runner.tail(out + ".log") or "code %s" % exit_code
             if tickets is not None:
                 why = "MRM did not say who you are (whoami), so I cannot pick out your tickets"
+                if isinstance(me, str) and me.strip():
+                    why += ": " + me.strip()
             return self.poll_problem(str(why)[:500])
+        me = me.strip()
         tickets = [row for row in tickets if runner.mine(row, me)]
         self.state["poll_error"] = None
         first = not self.state["first_poll_done"]

@@ -16,9 +16,9 @@ elif "--json-schema" in args:
     tickets = json.load(open(os.environ["FAKE_TICKETS"]))
     for row in tickets:   # rows of the tests are the user's own unless they say otherwise
         if "designer_id" not in row and "assigned_to_id" not in row:
-            row["designer_id"] = "u-me"
+            row["designer_id"] = "c0ffee00-0000-4000-8000-00000000a11e"
     print(json.dumps({"type": "result", "is_error": False, "result": "ok",
-                      "structured_output": {"tickets": tickets, "me": "u-me"}}))
+                      "structured_output": {"tickets": tickets, "me": "c0ffee00-0000-4000-8000-00000000a11e"}}))
 elif "LIMITED" in prompt and not os.path.exists(os.environ["FAKE_CLAUDE_LOG"] + ".limit-lifted"):
     print(json.dumps({"type": "result", "is_error": True,
                       "result": "You've hit your weekly limit · resets Nov 23 at 10pm"}))

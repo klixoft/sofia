@@ -335,13 +335,19 @@ def win_stop():
 def win_start():
     os.makedirs(config.path("logs"), exist_ok=True)
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-    start = dict(cwd=ROOT, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                 stderr=subprocess.DEVNULL, env=dict(os.environ, PYTHONUTF8="1"))
+    # her print()s and tracebacks go to the log: with DEVNULL here log_to_file() saw a stdout and kept it, and
+    # the log stayed empty after every `sofia restart` / `sofia install` (2026-12-09 07:15)
+    log = open(config.path("logs", "sofia.log"), "ab")
+    start = dict(cwd=ROOT, close_fds=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                 env=dict(os.environ, PYTHONUTF8="1"))
     cmd = [pythonw(), "-X", "utf8", "-m", "sofia", "run"]
-    try:   # out of the job of the terminal / Claude Code that ran `sofia install`, so it outlives them
-        subprocess.Popen(cmd, creationflags=flags | 0x01000000, **start)   # CREATE_BREAKAWAY_FROM_JOB
-    except OSError:
-        subprocess.Popen(cmd, creationflags=flags, **start)
+    try:
+        try:   # out of the job of the terminal / Claude Code that ran `sofia install`, so it outlives them
+            subprocess.Popen(cmd, creationflags=flags | 0x01000000, **start)   # CREATE_BREAKAWAY_FROM_JOB
+        except OSError:
+            subprocess.Popen(cmd, creationflags=flags, **start)
+    finally:
+        log.close()   # the child keeps its own handle
     for _ in range(150):   # up to 15 s for her to take the lock and write her pid
         time.sleep(0.1)
         pid = win_running_pid()

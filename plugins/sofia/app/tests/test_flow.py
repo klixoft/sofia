@@ -704,10 +704,10 @@ class BoardsTest(FlowTest):
         # the same MRM ticket on the Production board: a new project, built from scratch
         rows = [{"ticket_id": "t-high", "title": "High Brand", "space": "Design Production",
                  "mrm_status": "Assigned", "reason": "proactive",
-                 "designer_id": None, "assigned_to_id": "u-me"},              # no designer on the board: assigned to you
+                 "designer_id": None, "assigned_to_id": "c0ffee00-0000-4000-8000-00000000a11e"},              # no designer on the board: assigned to you
                 {"ticket_id": "t-else", "title": "Someone Else", "space": "Design Production",
                  "mrm_status": "Assigned", "reason": "proactive",
-                 "designer_id": "u-other", "assigned_to_id": "u-me"},         # another designer's: not yours
+                 "designer_id": "u-other", "assigned_to_id": "c0ffee00-0000-4000-8000-00000000a11e"},         # another designer's: not yours
                 {"ticket_id": "t-none", "title": "Nobody", "space": "Design Production",
                  "mrm_status": "Assigned", "reason": "proactive",
                  "designer_id": None, "assigned_to_id": "u-other"}]
