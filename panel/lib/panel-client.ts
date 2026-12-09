@@ -127,7 +127,7 @@ export function start(me: string): () => void {
     lastNotices = key;
     const box = $("#noticelist");
     box.innerHTML = list.length ? list.slice().reverse().map(message).join("")
-      : `<div class="empty">Nothing yet. Sofia writes here when something is not about one project: a failed MRM check, a usage limit, a pause.</div>`;
+      : `<div class="empty">No problems. Sofia writes here only when something needs you and is not about one project: an error, a failed MRM check, a usage limit.</div>`;
     box.querySelectorAll("[data-mid]").forEach((el: any) => el.onclick = () => press(el.dataset.data, +el.dataset.mid));
   }
   function toggleNotices(open: boolean) {

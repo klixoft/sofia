@@ -7,6 +7,9 @@ export const dynamic = "force-dynamic";
 const OFFLINE_SECONDS = 60;   // Sofia writes sofia:seen at least every ~25 s
 const FEED = 150;
 const NOTICES = 30;
+// Only what needs a person goes under the bell: Sofia's alerts (they start with the warning sign), a usage
+// limit, a stopped queue, a failed MRM check. Her lists, statuses and command answers are on the board already.
+const IMPORTANT = /^\s*(⚠️|⛔|❌|Stopping the queue|Could not check MRM)/u;
 
 type Message = { id: number; thread: number | null; ticket?: string | null; [k: string]: unknown };
 type Card = { id: string; thread: number | null; [k: string]: unknown };
@@ -36,6 +39,6 @@ export async function GET(req: NextRequest) {
   const feed = ticket
     ? messages.filter((m) => m.ticket === ticket || (selected?.thread && m.thread === selected.thread)).slice(-FEED)
     : [];
-  const notices = messages.filter((m) => !m.thread && !m.ticket && m.from !== "user").slice(-NOTICES);
+  const notices = messages.filter((m) => !m.thread && !m.ticket && m.from !== "user" && IMPORTANT.test(String(m.text ?? ""))).slice(-NOTICES);
   return reply({ ...state, now, seen, connected, alive: Boolean(state.alive) && connected, me: who, selected, feed, notices });
 }
