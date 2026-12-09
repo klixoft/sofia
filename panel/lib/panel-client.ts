@@ -169,7 +169,7 @@ export function start(me: string): () => void {
       const ts = s.tickets.filter((t: any) => col.groups.includes(t.group));
       const untaken = ts.filter((t: any) => t.group === "new").length;
       const count = col.key === "work" ? `${running} of ${s.max_parallel}` : String(ts.length);
-      return `<section class="col ${col.key}" aria-label="${col.title}">
+      return `<section class="col ${col.key}${ts.length ? " has" : ""}" aria-label="${col.title}">
         <header><h2>${col.title}</h2><span class="n">${count}</span>${col.key === "todo" && untaken > 1 ? `<button class="btn small" data-press="takeall">Take all</button>` : ""}</header>
         <div class="cards">${ts.length ? ts.map(card).join("") : `<p class="none">${col.empty}</p>`}</div>
       </section>`;
