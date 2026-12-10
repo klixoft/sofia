@@ -249,8 +249,8 @@ export function start(me: Me): () => void {
   }
 
   function card(t: any) {
-    const main = t.actions.filter((a: any) => a.style === "primary");
-    const acts = main.map((a: any) => `<button class="btn small primary" data-tid="${esc(t.id)}" data-act="${t.actions.indexOf(a)}">${esc(plain(a.text))}</button>`).join("");
+    const main = t.actions.filter((a: any) => a.style === "primary" || a.data.startsWith("mn:"));
+    const acts = main.map((a: any) => `<button class="btn small ${a.style}" data-tid="${esc(t.id)}" data-act="${t.actions.indexOf(a)}">${esc(plain(a.text))}</button>`).join("");
     const step = t.state === "running" && t.progress ? `<p class="step">${esc(t.progress.split("\n")[0])}</p>` : "";
     return `<article class="card ${tone(t)} ${sel === t.id ? "sel" : ""}" data-id="${esc(t.id)}" tabindex="0" role="button" aria-label="Open the chat for ${esc(t.title)}">
       <div class="tags">${tagsOf(t)}${t.due ? `<span class="due">Due ${esc(due(t.due))}</span>` : ""}</div>
