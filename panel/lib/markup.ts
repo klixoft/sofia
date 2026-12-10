@@ -50,7 +50,7 @@ export const MARKUP = `<div class="app">
     <button class="btn primary" id="send">Send</button>
   </div>
 </aside>
-<aside class="drawer" id="reqdrawer" aria-hidden="true" aria-label="New request">
+<aside class="modal" id="reqdrawer" role="dialog" aria-modal="true" aria-hidden="true" aria-label="New request">
   <form id="reqform" novalidate>
     <div class="dhead">
       <div class="dtop"><h2 id="reqtitle">New request</h2><button type="button" class="btn icon quiet" id="reqclose" aria-label="Close the form">${CLOSE}</button></div>
@@ -95,5 +95,9 @@ export const MARKUP = `<div class="app">
     </div>
   </form>
 </aside>
+<button class="orb" id="orb" aria-label="New request" title="New request">
+  <canvas width="176" height="176" aria-hidden="true"></canvas>
+  <svg viewBox="0 0 20 20" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
+</button>
 <div class="toast" id="toast"></div>
 `;

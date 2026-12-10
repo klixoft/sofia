@@ -5,6 +5,57 @@
 // who wrote them; the signed-in address is in the header.
 import { upload } from "@vercel/blob/client";
 
+/** The floating "new request" orb: a dark glass ball with a crackling violet rim and glowing dust that settles
+ *  at the bottom and swirls (canvas 2D, no library). Still when the tab is hidden or motion is reduced. */
+function orb(canvas: HTMLCanvasElement): () => void {
+  const g = canvas.getContext("2d");
+  if (!g) return () => {};
+  const size = canvas.width, c = size / 2, R = size * 0.36;
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const dust = Array.from({ length: 170 }, () => {
+    const depth = Math.pow(rnd(), 0.55);                      // most of the dust lies low in the ball
+    return { y: -0.75 + depth * 1.65, a: rnd() * Math.PI * 2, r: 0.15 + rnd() * 0.85, v: 0.15 + rnd() * 0.5, s: 0.5 + rnd() * 1.3, t: rnd() * 6 };
+  });
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let frame = 0, fast = 1;
+  function draw(ms: number) {
+    const t = ms / 1000;
+    g!.clearRect(0, 0, size, size);
+    const glass = g!.createRadialGradient(c - R * 0.3, c - R * 0.4, R * 0.1, c, c, R);
+    glass.addColorStop(0, "#3a2466"); glass.addColorStop(1, "#150d2b");
+    g!.fillStyle = glass; g!.beginPath(); g!.arc(c, c, R, 0, Math.PI * 2); g!.fill();
+    g!.save(); g!.beginPath(); g!.arc(c, c, R - 2, 0, Math.PI * 2); g!.clip();
+    for (const p of dust) {
+      const y = p.y * R * 0.92, half = Math.sqrt(Math.max(0, R * R - y * y)) * p.r;
+      const x = Math.cos(p.a + t * p.v * fast) * half;       // each grain circles the ball's axis: the swirl
+      const far = Math.sin(p.a + t * p.v * fast) < 0;
+      g!.globalAlpha = (far ? 0.35 : 0.9) * (0.55 + 0.45 * Math.sin(t * 2 + p.t));
+      g!.fillStyle = p.s > 1.4 ? "#ffe9ff" : "#d08bff";
+      g!.fillRect(c + x, c + y, p.s, p.s);
+    }
+    g!.restore(); g!.globalAlpha = 1;
+    for (const [width, blur, color] of [[5, 22, "#a05bff"], [2.2, 8, "#f3c4ff"]] as [number, number, string][]) {
+      g!.beginPath();
+      for (let i = 0; i <= 120; i++) {
+        const a = (i / 120) * Math.PI * 2;
+        const crackle = Math.sin(a * 9 + t * 5) * 0.9 + Math.sin(a * 23 - t * 8) * 0.7 + Math.sin(a * 41 + t * 13) * 0.45;
+        const r = R + crackle * (width > 3 ? 1.1 : 1.6);
+        g!.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r);
+      }
+      g!.closePath(); g!.lineWidth = width; g!.strokeStyle = color; g!.shadowColor = "#b46bff"; g!.shadowBlur = blur; g!.stroke();
+    }
+    g!.shadowBlur = 0;
+    if (!still && !document.hidden) frame = requestAnimationFrame(draw);
+  }
+  const wake = () => { if (!still && !document.hidden) { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); } };
+  const host = canvas.parentElement!;
+  host.onmouseenter = () => { fast = 2.6; }; host.onmouseleave = () => { fast = 1; };
+  document.addEventListener("visibilitychange", wake);
+  draw(0); wake();
+  return () => { cancelAnimationFrame(frame); document.removeEventListener("visibilitychange", wake); };
+}
+
 type Column = { key: string; title: string; groups: string[]; empty: string };
 const COLUMNS: Column[] = [
   { key: "todo", title: "To do", groups: ["new", "queue", "manual"], empty: "No tickets are waiting. Check MRM to look for new ones." },
@@ -247,7 +298,7 @@ export function start(me: Me): () => void {
       const mine = col.key === "todo" ? drafts() : [];
       const untaken = ts.filter((t: any) => t.group === "new").length;
       const count = col.key === "work" ? `${running} of ${s.max_parallel}` : String(ts.length + mine.length);
-      const tools = col.key === "todo" ? `<span class="tools">${untaken > 1 ? `<button class="btn small" data-press="takeall">Take all</button>` : ""}<button class="btn small primary" data-new>New request</button></span>` : "";
+      const tools = col.key === "todo" && untaken > 1 ? `<span class="tools"><button class="btn small" data-press="takeall">Take all</button></span>` : "";
       return `<section class="col ${col.key}${ts.length ? " has" : ""}" aria-label="${col.title}">
         <header><h2>${col.title}</h2><span class="n">${count}</span>${tools}</header>
         <div class="cards">${ts.length + mine.length ? mine.map(draftCard).join("") + ts.map(card).join("") : `<p class="none">${col.empty}</p>`}</div>
@@ -263,7 +314,6 @@ export function start(me: Me): () => void {
         el.onclick = (e: any) => { if (e.target.closest("button,a")) return; open(); };
         el.onkeydown = (e: any) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); open(); } };
       });
-      board.querySelectorAll("[data-new]").forEach((el: any) => el.onclick = () => openRequest(null));
       board.querySelectorAll("[data-act]").forEach((el: any) => el.onclick = () => { const t = s.tickets.find((x: any) => x.id === el.dataset.tid); const a = t.actions[+el.dataset.act]; press(a.data, null, a.confirm); });
       board.querySelectorAll("[data-press]").forEach((el: any) => el.onclick = () => press(el.dataset.press, null, "Take every ticket that is not taken yet?"));
     }
@@ -284,6 +334,8 @@ export function start(me: Me): () => void {
   $("#close").onclick = () => select(null);
   $("#scrim").onclick = () => { if (req) closeRequest(); else select(null); };
   $("#reqclose").onclick = closeRequest;
+  $("#orb").onclick = () => openRequest(null);
+  const stopOrb = orb($("#orb canvas"));
   $("#reqform").onsubmit = submitRequest;
   $("#rattach").onclick = () => $("#rfiles").click();
   $("#rfiles").onchange = (e: any) => { reqFiles.push(...[...e.target.files].map((f: File) => f.name)); e.target.value = ""; fileList(); };
@@ -329,7 +381,7 @@ export function start(me: Me): () => void {
   load();
   const timer = setInterval(load, 3000);
   return () => {
-    clearInterval(timer); window.removeEventListener("resize", fitPlaceholder);
+    clearInterval(timer); stopOrb(); window.removeEventListener("resize", fitPlaceholder);
     document.removeEventListener("click", onDocClick); document.removeEventListener("keydown", onKey);
   };
 }
