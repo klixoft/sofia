@@ -13,6 +13,7 @@ const COLUMNS: Column[] = [
   { key: "done", title: "Done", groups: ["done"], empty: "Approved projects appear here." },
 ];
 const SEEN_KEY = "sofia:notices-seen";
+const DRAFTS_KEY = "sofia:request-drafts";
 
 type Me = { email: string; name: string; image: string };
 
@@ -63,6 +64,57 @@ export function start(me: Me): () => void {
     else closeDrawer();
     load();
   }
+
+  // ---------- new request (a preview: MRM cannot take the brand, agency and brief yet, so it stays a draft) ----------
+  let req: string | null = null, reqFiles: string[] = [];
+  const drafts = (): any[] => { try { return JSON.parse(localStorage.getItem(DRAFTS_KEY) || "[]"); } catch { return []; } };
+  const saveDrafts = (list: any[]) => { localStorage.setItem(DRAFTS_KEY, JSON.stringify(list)); lastBoard = ""; if (S && !S.waiting) render(); };
+  const picked = (box: string) => [...document.querySelectorAll<HTMLInputElement>(box + " input:checked")].map((el) => el.value);
+  const pick = (box: string, values: string[]) => document.querySelectorAll<HTMLInputElement>(box + " input").forEach((el) => { el.checked = values.includes(el.value); });
+  function fileList() {
+    $("#rfilelist").innerHTML = reqFiles.map((n, i) => `<li>${esc(n)}<button type="button" class="btn icon quiet" data-unfile="${i}" aria-label="Remove ${esc(n)}">×</button></li>`).join("");
+    $("#rfilelist").querySelectorAll("[data-unfile]").forEach((el: any) => el.onclick = () => { reqFiles.splice(+el.dataset.unfile, 1); fileList(); });
+  }
+  function openRequest(id: string | null) {
+    if (sel) { sel = null; closeDrawer(); history.replaceState(null, "", location.pathname + location.search); }
+    const d = id ? drafts().find((x) => x.id === id) : null;
+    req = d ? d.id : "new";
+    $("#reqtitle").textContent = d ? "Draft request" : "New request";
+    $("#rbrand").value = d?.brand ?? ""; $("#ragency").value = d?.agency ?? ""; $("#rbrief").value = d?.brief ?? ""; $("#rdue").value = d?.due ?? "";
+    pick("#rformats", d?.formats ?? ["Display", "OLV", "CTV"]); pick("#rreason", [d?.reason ?? "rfp"]); pick("#rpriority", [d?.priority ?? "medium"]);
+    reqFiles = d?.files ? [...d.files] : []; fileList();
+    $("#rdelete").hidden = !d;
+    document.querySelectorAll("#reqform .bad").forEach((el) => el.classList.remove("bad"));
+    const el = $("#reqdrawer"); el.classList.add("open"); el.setAttribute("aria-hidden", "false"); $("#scrim").classList.add("open");
+    lastBoard = ""; if (S && !S.waiting) render();
+    setTimeout(() => $("#rbrand").focus(), 60);
+  }
+  function closeRequest() {
+    if (!req) return;
+    req = null;
+    const el = $("#reqdrawer"); el.classList.remove("open"); el.setAttribute("aria-hidden", "true");
+    if (!sel) $("#scrim").classList.remove("open");
+    lastBoard = ""; if (S && !S.waiting) render();
+  }
+  function submitRequest(e: Event) {
+    e.preventDefault();
+    const brand = $("#rbrand").value.trim(), brief = $("#rbrief").value.trim();
+    $("#rbrand").classList.toggle("bad", !brand); $("#rbrief").classList.toggle("bad", !brief);
+    if (!brand || !brief) { toast(!brand ? "Name the brand" : "Say what you need"); (!brand ? $("#rbrand") : $("#rbrief")).focus(); return; }
+    const list = drafts(), id = req && req !== "new" ? req : "draft-" + Date.now();
+    const draft = { id, brand, agency: $("#ragency").value.trim(), brief, formats: picked("#rformats"), reason: picked("#rreason")[0] || "rfp",
+      priority: picked("#rpriority")[0] || "medium", due: $("#rdue").value, files: reqFiles, at: Date.now() / 1000 };
+    const i = list.findIndex((x) => x.id === id);
+    if (i >= 0) list[i] = draft; else list.unshift(draft);
+    closeRequest(); saveDrafts(list);
+    toast("Saved as a draft. It goes to MRM once this form is connected.");
+  }
+  const draftCard = (d: any) => `<article class="card draft ${req === d.id ? "sel" : ""}" data-draft="${esc(d.id)}" tabindex="0" role="button" aria-label="Open the draft request for ${esc(d.brand)}">
+      <div class="tags"><span class="tag">Draft</span><span class="tag ${d.reason === "proactive" ? "proactive" : "ready"}">${d.reason === "proactive" ? "Proactive" : "RFP"}</span>${d.priority === "high" ? `<span class="tag prio">high</span>` : ""}${d.due ? `<span class="due">Due ${esc(due(d.due))}</span>` : ""}</div>
+      <h3>${esc(d.brand)}${d.agency ? " - " + esc(d.agency) : ""}</h3>
+      <p class="brief">${esc(d.brief)}</p>
+      <p class="state"><i></i>Not sent to MRM yet${d.formats.length ? " · " + esc(d.formats.join(", ")) : ""}</p>
+    </article>`;
 
   const tagsOf = (t: any) => [
     `<span class="tag ${t.brief}">${esc(t.brief_label)}</span>`,
@@ -188,11 +240,13 @@ export function start(me: Me): () => void {
     const running = s.tickets.filter((t: any) => t.state === "running").length;
     const html = COLUMNS.map((col) => {
       const ts = s.tickets.filter((t: any) => col.groups.includes(t.group));
+      const mine = col.key === "todo" ? drafts() : [];
       const untaken = ts.filter((t: any) => t.group === "new").length;
-      const count = col.key === "work" ? `${running} of ${s.max_parallel}` : String(ts.length);
+      const count = col.key === "work" ? `${running} of ${s.max_parallel}` : String(ts.length + mine.length);
+      const tools = col.key === "todo" ? `<span class="tools">${untaken > 1 ? `<button class="btn small" data-press="takeall">Take all</button>` : ""}<button class="btn small primary" data-new>New request</button></span>` : "";
       return `<section class="col ${col.key}${ts.length ? " has" : ""}" aria-label="${col.title}">
-        <header><h2>${col.title}</h2><span class="n">${count}</span>${col.key === "todo" && untaken > 1 ? `<button class="btn small" data-press="takeall">Take all</button>` : ""}</header>
-        <div class="cards">${ts.length ? ts.map(card).join("") : `<p class="none">${col.empty}</p>`}</div>
+        <header><h2>${col.title}</h2><span class="n">${count}</span>${tools}</header>
+        <div class="cards">${ts.length + mine.length ? mine.map(draftCard).join("") + ts.map(card).join("") : `<p class="none">${col.empty}</p>`}</div>
       </section>`;
     }).join("");
     if (html !== lastBoard) {
@@ -201,9 +255,11 @@ export function start(me: Me): () => void {
       board.innerHTML = html;
       board.querySelectorAll(".cards").forEach((el: any, i: number) => { el.scrollTop = tops[i] || 0; });
       board.querySelectorAll(".card").forEach((el: any) => {
-        el.onclick = (e: any) => { if (e.target.closest("button,a")) return; select(el.dataset.id); };
-        el.onkeydown = (e: any) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); select(el.dataset.id); } };
+        const open = () => { if (el.dataset.draft) openRequest(el.dataset.draft); else { closeRequest(); select(el.dataset.id); } };
+        el.onclick = (e: any) => { if (e.target.closest("button,a")) return; open(); };
+        el.onkeydown = (e: any) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); open(); } };
       });
+      board.querySelectorAll("[data-new]").forEach((el: any) => el.onclick = () => openRequest(null));
       board.querySelectorAll("[data-act]").forEach((el: any) => el.onclick = () => { const t = s.tickets.find((x: any) => x.id === el.dataset.tid); const a = t.actions[+el.dataset.act]; press(a.data, null, a.confirm); });
       board.querySelectorAll("[data-press]").forEach((el: any) => el.onclick = () => press(el.dataset.press, null, "Take every ticket that is not taken yet?"));
     }
@@ -222,7 +278,12 @@ export function start(me: Me): () => void {
   $("#check").onclick = () => { command("/list"); toast("Checking MRM… new tickets appear in To do"); };
   $("#model").onclick = (e: any) => { e.stopPropagation(); toggleModels(!modelsOpen); };
   $("#close").onclick = () => select(null);
-  $("#scrim").onclick = () => select(null);
+  $("#scrim").onclick = () => { if (req) closeRequest(); else select(null); };
+  $("#reqclose").onclick = closeRequest;
+  $("#reqform").onsubmit = submitRequest;
+  $("#rattach").onclick = () => $("#rfiles").click();
+  $("#rfiles").onchange = (e: any) => { reqFiles.push(...[...e.target.files].map((f: File) => f.name)); e.target.value = ""; fileList(); };
+  $("#rdelete").onclick = () => { const id = req; closeRequest(); saveDrafts(drafts().filter((x) => x.id !== id)); toast("Draft deleted"); };
   $("#bell").onclick = (e: any) => { e.stopPropagation(); toggleNotices(!noticesOpen); };
   const onDocClick = (e: any) => {
     if (noticesOpen && !e.target.closest("#notices")) toggleNotices(false);
@@ -230,7 +291,7 @@ export function start(me: Me): () => void {
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
-    if (modelsOpen) { toggleModels(false); $("#model").focus(); } else if (noticesOpen) toggleNotices(false); else if (sel) select(null);
+    if (modelsOpen) { toggleModels(false); $("#model").focus(); } else if (noticesOpen) toggleNotices(false); else if (req) closeRequest(); else if (sel) select(null);
   };
   document.addEventListener("click", onDocClick);
   document.addEventListener("keydown", onKey);

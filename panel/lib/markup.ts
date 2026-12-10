@@ -50,5 +50,50 @@ export const MARKUP = `<div class="app">
     <button class="btn primary" id="send">Send</button>
   </div>
 </aside>
+<aside class="drawer" id="reqdrawer" aria-hidden="true" aria-label="New request">
+  <form id="reqform" novalidate>
+    <div class="dhead">
+      <div class="dtop"><h2 id="reqtitle">New request</h2><button type="button" class="btn icon quiet" id="reqclose" aria-label="Close the form">${CLOSE}</button></div>
+      <p class="dnote">Say what you need. Sofia opens a ticket for it and starts on the banners.</p>
+    </div>
+    <div class="fields">
+      <label class="field"><span>Brand</span><input id="rbrand" required autocomplete="off" placeholder="Etihad Airways"></label>
+      <label class="field"><span>Agency or client <em>optional</em></span><input id="ragency" autocomplete="off" placeholder="Equativ"></label>
+      <label class="field"><span>What do you need?</span><textarea id="rbrief" rows="6" required placeholder="The offer, the audience, the dates, links to the site or to a brief…"></textarea></label>
+      <fieldset class="field"><legend>Formats</legend>
+        <div class="chips" id="rformats">
+          <label><input type="checkbox" value="Display" checked>Display</label>
+          <label><input type="checkbox" value="OLV" checked>OLV</label>
+          <label><input type="checkbox" value="CTV" checked>CTV</label>
+          <label><input type="checkbox" value="DOOH">DOOH</label>
+        </div>
+      </fieldset>
+      <div class="row2">
+        <fieldset class="field"><legend>Type</legend>
+          <div class="chips one" id="rreason">
+            <label><input type="radio" name="rreason" value="rfp" checked>RFP</label>
+            <label><input type="radio" name="rreason" value="proactive">Proactive</label>
+          </div>
+        </fieldset>
+        <fieldset class="field"><legend>Priority</legend>
+          <div class="chips one" id="rpriority">
+            <label><input type="radio" name="rpriority" value="medium" checked>Normal</label>
+            <label><input type="radio" name="rpriority" value="high">High</label>
+          </div>
+        </fieldset>
+      </div>
+      <label class="field"><span>Due date <em>optional</em></span><input type="date" id="rdue"></label>
+      <div class="field"><span>Files <em>optional</em></span>
+        <button type="button" class="btn" id="rattach">${CLIP}Attach a brief, logo or photos</button>
+        <input type="file" id="rfiles" multiple hidden>
+        <ul class="filelist" id="rfilelist"></ul>
+      </div>
+    </div>
+    <div class="reqfoot">
+      <p class="preview">Preview of the form: it is not connected to MRM yet, so the request stays a draft in this browser and no ticket is created.</p>
+      <div class="reqbtns"><button type="button" class="btn quiet danger" id="rdelete" hidden>Delete draft</button><button class="btn primary" id="rsubmit">Create request</button></div>
+    </div>
+  </form>
+</aside>
 <div class="toast" id="toast"></div>
 `;
