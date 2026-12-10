@@ -242,6 +242,37 @@ def poll_cmd(cfg, known=()):
     return cmd + list(cfg.get("extra_poll_args") or [])
 
 
+SHOWCASES_SCHEMA = {
+    "type": "object",
+    "properties": {"showcases": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"ticket_id": {"type": "string"}, "slug": {"type": ["string", "null"]}},
+        "required": ["ticket_id", "slug"]}}},
+    "required": ["showcases"],
+}
+
+
+def showcases_prompt(cfg, ids):
+    return (
+        "For each of these MRM ticket ids call mcp__%s__presentation_summary once with that ticket_id (load "
+        "the tool with ToolSearch if it is deferred):\n%s\n"
+        "Return one row per id: the ticket_id as given and the answer's `slug`, or null when the answer has "
+        "no slug or the call fails (do not retry). Call no other tools and change nothing."
+        % (cfg["mrm_server"], "\n".join("- " + i for i in ids)))
+
+
+def showcases_cmd(cfg, ids):
+    """One read-only run that looks up the showcase of tickets handed in before Sofia kept it."""
+    cmd = [cfg["claude_bin"], "-p", showcases_prompt(cfg, ids), "--output-format", "json",
+           "--json-schema", json.dumps(SHOWCASES_SCHEMA),
+           "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
+           "--no-session-persistence",
+           "--allowedTools", "mcp__%s__presentation_summary" % cfg["mrm_server"]]
+    if cfg.get("poll_model"):
+        cmd += ["--model", cfg["poll_model"]]
+    return cmd + list(cfg.get("extra_poll_args") or [])
+
+
 def build_cmd(cfg, ticket, prompt, resume):
     cmd = [cfg["claude_bin"], "-p", prompt, "--output-format", "json",
            "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",

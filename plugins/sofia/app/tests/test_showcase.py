@@ -39,5 +39,50 @@ class ShowcaseLinkTest(unittest.TestCase):
         self.assertEqual(web.ticket_card(dict(ticket, showcase=None), self.cfg, state, 0)["showcase"], "")
 
 
+from tests.test_flow import FlowTest  # noqa: E402
+
+
+class OldTicketsTest(unittest.TestCase):
+    """The one-time lookup for tickets handed in before Sofia kept the showcase."""
+    # FlowTest's Sofia with the fake Telegram and the fake Claude, without its tests
+    setUp, set_tickets, spin, claude_calls = FlowTest.setUp, FlowTest.set_tickets, FlowTest.spin, FlowTest.claude_calls
+
+    def old_ticket(self):
+        os.environ["FAKE_SHOWCASE"] = "auto-showcase-x"
+        self.addCleanup(os.environ.pop, "FAKE_SHOWCASE", None)
+        state = self.sofia.state
+        state["first_poll_done"], state["last_poll"] = True, 9e12   # no MRM check in this test
+        state["tickets"] = {
+            "old": {"id": "old", "title": "Old", "state": "approved", "link": "https://flow.example/c/9", "inbox": [], "runs": 1},
+            "new": {"id": "new", "title": "New", "state": "manual", "inbox": [], "runs": 0}}
+        return state
+
+    def lookups(self):
+        return [c for c in self.claude_calls() if "presentation_summary once" in c["args"][1]]
+
+    def test_old_tickets_get_their_showcase_once(self):
+        state = self.old_ticket()
+        self.spin(lambda: state.get("showcases_done"))
+        self.assertEqual(state["tickets"]["old"]["showcase"], "https://mrm.sofiapulse.com/p/auto-showcase-x")
+        self.assertNotIn("showcase", state["tickets"]["new"])   # no Flow link: never handed in, not asked
+        self.assertIn("- old", self.lookups()[0]["args"][1])
+        self.assertNotIn("- new", self.lookups()[0]["args"][1])
+        state["tickets"]["later"] = dict(state["tickets"]["old"], id="later", showcase=None)
+        for _ in range(5):
+            self.sofia.tick(tg_timeout=0)
+        self.assertEqual(len(self.lookups()), 1)   # once only: later ones come with the hand-in
+        self.assertEqual(self.fake.sent(), [])     # quiet: nothing is written to the chat
+
+    def test_nothing_to_look_up_means_no_run(self):
+        state = self.old_ticket()
+        state["tickets"]["old"]["showcase"] = "https://mrm.sofiapulse.com/p/known"
+        self.spin(lambda: state.get("showcases_done"))
+        self.assertEqual(self.lookups(), [])
+
+
+# FlowTest's own tests run from tests.test_flow, not a second time from here
+del FlowTest
+
+
 if __name__ == "__main__":
     unittest.main()

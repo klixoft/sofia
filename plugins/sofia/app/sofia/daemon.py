@@ -17,6 +17,8 @@ CLOSABLE = IDLE_STATES + ("queued", "backlog", "hold", "manual")  # closed here 
 REVISION_KEEP_SECONDS = 24 * 3600
 CLOSE_AFTER_MISSES = 2   # MRM polls in a row without the ticket before it is closed (one bad poll is not enough)
 HELPER_TIMEOUT = 600     # an MRM poll or hand-in that runs this long is stuck
+SHOWCASES_AT_ONCE = 60   # tickets asked about in the one-time showcase lookup
+SHOWCASES_TRIES = 3      # a lookup that fails this many times is given up (the hand-in and the MRM check go on filling it)
 LIST_FRESH = 60          # /list answers at once when MRM was checked this recently
 ALERT_REPEAT = 1800      # the same alert is not repeated more often than this
 TOPIC_RETRY = 600        # a group without topics is asked for one again no more often than this
@@ -649,6 +651,51 @@ class Sofia:
         except OSError as e:
             self.poll_problem("cannot start Claude Code: %s" % e)
 
+    # ---------- the showcase link of tickets handed in before Sofia kept it (once) ----------
+
+    def maybe_showcases(self):
+        """Tickets that have a Flow link but no showcase address were handed in before 0.1.56: ask MRM for
+        their showcases in one quiet read-only run. Done once; new ones come with the hand-in and the check."""
+        if self.state.get("showcases_done") or "showcases" in self.procs:
+            return
+        if self.state["paused"] and self.state.get("paused_by") != "user":
+            return   # stopped at a limit or a failure: no Claude runs
+        if not self.state.get("first_poll_done") or time.time() < self.state.get("showcases_retry_at", 0):
+            return
+        ids = sorted({runner.mrm_id(t) for t in self.state["tickets"].values()
+                      if t.get("link") and not t.get("showcase")})[:SHOWCASES_AT_ONCE]
+        if not ids:
+            self.state["showcases_done"] = True
+            return
+        try:
+            self.procs["showcases"] = runner.start(runner.showcases_cmd(self.cfg, ids), config.home(),
+                                                   config.path("runs", "showcases.json"))
+        except OSError as e:
+            log("showcase lookup: cannot start Claude Code:", e)
+            self.showcases_failed()
+
+    def showcases_failed(self):
+        tries = self.state["showcases_tries"] = self.state.get("showcases_tries", 0) + 1
+        self.state["showcases_retry_at"] = time.time() + 1800
+        if tries >= SHOWCASES_TRIES:
+            self.state["showcases_done"] = True
+
+    def finish_showcases(self, exit_code):
+        out = config.path("runs", "showcases.json")
+        rows = ((runner.read_result(out) or {}).get("structured_output") or {}).get("showcases")
+        if not isinstance(rows, list):
+            log("showcase lookup failed:", runner.tail(out + ".log") or "code %s" % exit_code)
+            return self.showcases_failed()
+        found = {r.get("ticket_id"): showcase.address(r.get("slug")) for r in rows if isinstance(r, dict)}
+        n = 0
+        for t in self.state["tickets"].values():
+            address = found.get(runner.mrm_id(t))
+            if address and not t.get("showcase"):
+                t["showcase"] = address
+                n += 1
+        log("showcase lookup: %d of %d tickets have a showcase" % (n, len(rows)))
+        self.state["showcases_done"] = True
+
     def asked_poll(self):
         """-> (asked, the topic it was asked in) for a check the user asked for with /poll."""
         asked = self.state.pop("poll_asked", None)
@@ -1005,7 +1052,7 @@ class Sofia:
                 t.get("first_seen", 0))
 
     def running_builds(self):
-        return [k for k in self.procs if k != "poll" and not k.startswith("handin:")]
+        return [k for k in self.procs if k not in ("poll", "showcases") and not k.startswith("handin:")]
 
     def schedule(self):
         waiting = self.state.get("pause_waiting")
@@ -1130,6 +1177,8 @@ class Sofia:
                     stuck = "did not answer in %d minutes, I stopped it" % (HELPER_TIMEOUT // 60)
                     if key == "poll":
                         self.poll_problem("the request " + stuck)
+                    elif key == "showcases":
+                        log("showcase lookup", stuck)
                     else:
                         handed = self.state["tickets"].get(key[len("handin:"):])
                         if handed:
@@ -1148,6 +1197,8 @@ class Sofia:
             self.helper_since.pop(key, None)
             if key == "poll":
                 self.finish_poll(code)
+            elif key == "showcases":
+                self.finish_showcases(code)
             elif key.startswith("handin:"):
                 handed = self.state["tickets"].get(key[len("handin:"):])
                 if handed:
@@ -1355,7 +1406,7 @@ class Sofia:
                 log("update failed:", traceback.format_exc())
                 self.alert("Could not handle a message or a button: %r" % e)
         for name, step in (("checking sessions", self.reap), ("checking MRM", self.maybe_poll),
-                           ("starting the queue", self.schedule),
+                           ("starting the queue", self.schedule), ("looking up showcases", self.maybe_showcases),
                            ("saving state", lambda: config.save_state(self.state))):
             try:
                 step()

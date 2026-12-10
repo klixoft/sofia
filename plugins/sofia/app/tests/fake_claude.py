@@ -12,6 +12,10 @@ if "add_demo_link" in prompt or "set_status with" in prompt:
               "in Design Production" if mode == "NOT_YOURS" else "checklist: add GIFs first")
     print(json.dumps({"type": "result", "is_error": False, "result": "ok", "structured_output": {
         "link_added": True, "status_set": ok, "detail": detail}}))
+elif "presentation_summary once with that ticket_id" in prompt:   # the one-time showcase lookup
+    ids = [line[2:] for line in prompt.splitlines() if line.startswith("- ")]
+    print(json.dumps({"type": "result", "is_error": False, "result": "ok", "structured_output": {
+        "showcases": [{"ticket_id": i, "slug": os.environ.get("FAKE_SHOWCASE") or None} for i in ids]}}))
 elif "--json-schema" in args:
     tickets = json.load(open(os.environ["FAKE_TICKETS"]))
     for row in tickets:   # rows of the tests are the user's own unless they say otherwise
