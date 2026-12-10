@@ -148,7 +148,7 @@ h1,h2,h3,p{margin:0}
 /* new request: the floating orb at the bottom, and its popup */
 .orb{position:absolute;left:50%;bottom:6px;width:112px;height:112px;margin-left:-56px;padding:0;border:0;background:none;border-radius:50%;color:#fff;display:grid;place-items:center;z-index:1;animation:hover 5s ease-in-out infinite;transition:opacity .2s,scale .2s}
 .orb canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.orb svg{position:relative;filter:drop-shadow(0 0 7px #ff9df5)}
+.orb svg{position:relative}
 .orb:hover{scale:1.08} .orb:active{scale:.96}
 .orb:focus-visible{outline-offset:-14px}
 body>.orb,.app>.orb{display:none}

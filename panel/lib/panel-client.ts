@@ -5,8 +5,8 @@
 // who wrote them; the signed-in address is in the header.
 import { upload } from "@vercel/blob/client";
 
-/** The floating "new request" orb, after React Bits' Crystalized Ball: a black glass ball, a thin crackling
- *  electric rim, and fine glowing dust that lies in the bottom of the ball and swirls with the cursor
+/** The floating "new request" orb, after React Bits' Crystalized Ball: a dark glass ball, a thin calm
+ *  violet ring, and fine glowing dust that lies in the bottom of the ball and swirls with the cursor
  *  (canvas 2D, no library). Still when the tab is hidden or motion is reduced. */
 function orb(canvas: HTMLCanvasElement): () => void {
   const g = canvas.getContext("2d");
@@ -22,33 +22,19 @@ function orb(canvas: HTMLCanvasElement): () => void {
   });
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let frame = 0, last = 0, turn = 0, spin = 0, lean = 0, leanTo = 0, mx = 0, boost = 1;
-  const jitter = new Float32Array(96); let jitterAt = -1;
 
-  function rim(t: number, width: number, blur: number, color: string, amp: number, phase: number) {
-    g!.beginPath();
-    for (let i = 0; i <= 192; i++) {
-      const a = (i / 192) * 6.283, k = i % 192;
-      const smooth = Math.sin(a * 7 + t * 3.1 + phase) * 0.5 + Math.sin(a * 17 - t * 5.3 + phase * 2) * 0.35 + Math.sin(a * 31 + t * 9.7) * 0.25;
-      const spark = jitter[(k >> 1) % 96] * (k & 1 ? 0.6 : 1);
-      const r = R + (smooth * 0.8 + spark * 1.0) * amp * px;
-      g!.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r);
-    }
-    g!.closePath(); g!.lineJoin = "round"; g!.lineWidth = width * px; g!.strokeStyle = color; g!.shadowColor = "#ff5cf0"; g!.shadowBlur = blur * px; g!.stroke();
+  function rim(width: number, color: string) {
+    g!.beginPath(); g!.arc(c, c, R, 0, 6.283); g!.lineWidth = width * px; g!.strokeStyle = color; g!.stroke();
   }
 
   function draw(ms: number) {
     const t = ms / 1000, dt = Math.min(0.05, last ? t - last : 0.016); last = t;
     spin *= Math.pow(0.12, dt); turn += dt * (0.35 * boost + spin); lean += (leanTo - lean) * Math.min(1, dt * 4);
-    const tick = Math.floor(t * 22);
-    if (tick !== jitterAt) { jitterAt = tick; for (let i = 0; i < 96; i++) jitter[i] = Math.random() * 2 - 1; }
 
     g!.clearRect(0, 0, size, size);
     g!.shadowBlur = 0;
-    const halo = g!.createRadialGradient(c, c, R * 0.92, c, c, R * 1.42);          // the glow around the ball
-    halo.addColorStop(0, "rgba(232,90,255,.42)"); halo.addColorStop(1, "rgba(232,90,255,0)");
-    g!.fillStyle = halo; g!.fillRect(0, 0, size, size);
     const glass = g!.createRadialGradient(c, c + R * 0.55, R * 0.1, c, c, R);       // black glass, a faint glow from the dust below
-    glass.addColorStop(0, "#2a0b33"); glass.addColorStop(0.55, "#0d0512"); glass.addColorStop(1, "#060308");
+    glass.addColorStop(0, "#241a45"); glass.addColorStop(0.55, "#110c22"); glass.addColorStop(1, "#0a0714");
     g!.fillStyle = glass; g!.beginPath(); g!.arc(c, c, R, 0, 6.283); g!.fill();
 
     g!.save(); g!.beginPath(); g!.arc(c, c, R - px, 0, 6.283); g!.clip();
@@ -58,15 +44,14 @@ function orb(canvas: HTMLCanvasElement): () => void {
       if (x * x + p.y * p.y > 0.96) continue;
       const glow = (0.45 + 0.35 * depth) * (0.6 + 0.4 * Math.sin(t * 2.4 + p.tw));
       g!.globalAlpha = Math.max(0.08, Math.min(1, glow + (p.big ? 0.3 : 0)));
-      g!.fillStyle = p.big ? "#fff0ff" : p.hot ? "#ffb3f6" : "#d865f0";
+      g!.fillStyle = p.big ? "#ffffff" : p.hot ? "#cdb8ff" : "#8f63f4";
       const s = (p.big ? 1.25 : 0.7) * px * (0.8 + 0.25 * depth);
       g!.fillRect(c + x * R - s / 2, c + p.y * R * 0.97 - s / 2, s, s);
     }
     g!.restore(); g!.globalAlpha = 1;
 
-    rim(t, 3.2, 9, "rgba(240,110,255,.55)", 0.9, 0);                               // the wide soft arc
-    rim(t, 1.5, 5, "#ff9bf6", 1.25, 1.7);                                           // the crackle
-    rim(t, 0.8, 3, "#ffffff", 1.0, 0.6);                                            // the white-hot core
+    rim(2.6, "rgba(130,77,241,.35)");                                               // a calm ring in the brand violet
+    rim(1.2, "#a882f5");
     g!.shadowBlur = 0;
     if (!still && !document.hidden) frame = requestAnimationFrame(draw);
   }
