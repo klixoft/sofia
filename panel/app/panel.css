@@ -101,7 +101,8 @@ h1,h2,h3,p{margin:0}
 .foot{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:2px}
 .flow{font-size:12.5px;font-weight:600;text-decoration:none;white-space:nowrap}
 .flow:hover{text-decoration:underline}
-.foot .flow{margin-left:auto}
+.links{display:inline-flex;flex-wrap:wrap;gap:4px 14px;justify-content:flex-end}
+.foot .links{margin-left:auto}
 .empty{color:var(--muted);text-align:center;padding:36px 22px;text-wrap:balance}
 .empty.wide{grid-column:1/-1;align-self:center}
 

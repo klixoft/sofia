@@ -5,7 +5,7 @@ import time
 import traceback
 import uuid
 
-from . import config, runner, transcribe
+from . import config, runner, showcase, transcribe
 from .telegram import Telegram, TelegramError
 
 PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
@@ -566,6 +566,8 @@ class Sofia:
         out = config.path("runs", t["id"], "handin.json")
         result = runner.read_result(out)
         answer = (result or {}).get("structured_output") or {}
+        if showcase.address(answer.get("showcase_slug")):
+            t["showcase"] = showcase.address(answer.get("showcase_slug"))
         only = runner.status_only(t)
         if answer.get("link_added") or only:
             answer["link_added"] = True
@@ -642,7 +644,8 @@ class Sofia:
         self.state["last_poll"] = time.time()
         out = config.path("runs", "poll.json")
         try:
-            self.procs["poll"] = runner.start(runner.poll_cmd(self.cfg), config.home(), out)
+            known = [runner.mrm_id(t) for t in self.state["tickets"].values() if t.get("showcase")]
+            self.procs["poll"] = runner.start(runner.poll_cmd(self.cfg, known), config.home(), out)
         except OSError as e:
             self.poll_problem("cannot start Claude Code: %s" % e)
 
@@ -801,6 +804,8 @@ class Sofia:
             fields = {"title": title, "priority": item.get("priority"),
                       "due_date": item.get("due_date"), "reason": item.get("reason"),
                       "brief_ready": bool(item.get("am_brief_ready")), "space": board["space"], "mrm_id": mrm}
+            if showcase.address(item.get("showcase_slug")):
+                fields["showcase"] = showcase.address(item.get("showcase_slug"))
             known = self.state["tickets"].get(tid)
             if (item.get("mrm_status") or "").lower() == board["rework"].lower():
                 rework.add(tid)

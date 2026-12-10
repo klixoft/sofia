@@ -127,6 +127,10 @@ export function start(me: Me): () => void {
     : t.label;
   const tone = (t: any) => t.state === "failed" ? "failed" : t.group;
 
+  // the two places a finished project can be opened: the campaign's preview in Flow, and its showcase in MRM
+  const linksOf = (t: any) => (t.showcase ? `<a class="flow" href="${esc(t.showcase)}" target="_blank" rel="noopener">Open Showcase</a>` : "")
+    + (t.link ? `<a class="flow" href="${esc(t.link)}" target="_blank" rel="noopener">Open in Flow</a>` : "");
+
   function card(t: any) {
     const main = t.actions.filter((a: any) => a.style === "primary");
     const acts = main.map((a: any) => `<button class="btn small primary" data-tid="${esc(t.id)}" data-act="${t.actions.indexOf(a)}">${esc(plain(a.text))}</button>`).join("");
@@ -135,7 +139,7 @@ export function start(me: Me): () => void {
       <div class="tags">${tagsOf(t)}${t.due ? `<span class="due">Due ${esc(due(t.due))}</span>` : ""}</div>
       <h3>${esc(t.title)}</h3>
       <p class="state"><i></i>${esc(statusOf(t))}</p>${step}
-      ${acts || t.link ? `<div class="foot">${acts}${t.link ? `<a class="flow" href="${esc(t.link)}" target="_blank" rel="noopener">Open in Flow</a>` : ""}</div>` : ""}
+      ${acts || linksOf(t) ? `<div class="foot">${acts}<span class="links">${linksOf(t)}</span></div>` : ""}
     </article>`;
   }
 
@@ -146,7 +150,7 @@ export function start(me: Me): () => void {
     $("#dtitle").textContent = t.title;
     $("#dtags").innerHTML = tagsOf(t) + (t.due ? `<span class="due">Due ${esc(due(t.due))}</span>` : "");
     $("#dstatus").innerHTML = `<i></i>${esc(statusOf(t))}${t.state === "running" && t.progress ? `<span>${esc(t.progress.split("\n")[0])}</span>` : ""}`;
-    const fl = $("#dlink"); fl.textContent = t.link ? "Open in Flow" : ""; if (t.link) fl.href = t.link; else fl.removeAttribute("href");
+    if ($("#dlink").innerHTML !== linksOf(t)) $("#dlink").innerHTML = linksOf(t);
     const acts = t.actions.map((a: any, i: number) => `<button class="btn small ${a.style}" data-act="${i}">${esc(plain(a.text))}</button>`).join("");
     if ($("#dacts").innerHTML !== acts) {
       $("#dacts").innerHTML = acts;

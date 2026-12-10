@@ -16,6 +16,12 @@ def slug_of(text):
     return m.group(1) if m else (text or "").strip().strip("/")
 
 
+def address(slug):
+    """The showcase's page for a slug MRM gave, or "" for anything that is not a slug."""
+    slug = slug_of(slug if isinstance(slug, str) else "")
+    return SITE + slug if re.fullmatch(r"[A-Za-z0-9_-]{3,80}", slug) else ""
+
+
 def get(url, opener=urllib.request.urlopen):
     with opener(urllib.request.Request(url, headers={"User-Agent": "sofia"}), timeout=30) as r:
         return json.loads(r.read().decode("utf-8"))

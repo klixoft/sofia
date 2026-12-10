@@ -36,7 +36,7 @@ export const MARKUP = `<div class="app">
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" aria-hidden="true" aria-label="Project chat">
   <div class="dhead">
-    <div class="dtop"><div class="tags" id="dtags"></div><a class="flow" id="dlink" target="_blank" rel="noopener"></a><button class="btn icon quiet" id="close" aria-label="Close the chat">${CLOSE}</button></div>
+    <div class="dtop"><div class="tags" id="dtags"></div><span class="links" id="dlink"></span><button class="btn icon quiet" id="close" aria-label="Close the chat">${CLOSE}</button></div>
     <h2 id="dtitle"></h2>
     <p class="dstatus" id="dstatus"></p>
     <div class="dacts" id="dacts"></div>

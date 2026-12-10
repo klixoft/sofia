@@ -48,18 +48,28 @@ POLL_SCHEMA = {
             "priority": {"type": "string"}, "due_date": {"type": ["string", "null"]},
             "reason": {"type": ["string", "null"]}, "am_brief_ready": {"type": "boolean"},
             "mrm_status": {"type": "string"}, "space": {"type": "string"},
-            "assigned_to_id": {"type": ["string", "null"]}, "designer_id": {"type": ["string", "null"]}},
+            "assigned_to_id": {"type": ["string", "null"]}, "designer_id": {"type": ["string", "null"]},
+            "showcase_slug": {"type": ["string", "null"]}},
         "required": ["ticket_id", "title", "assigned_to_id", "designer_id"]}},
         "me": {"type": "string"}},
     "required": ["tickets", "me"],
 }
 
 
-def poll_prompt(cfg):
+def poll_prompt(cfg, known=()):
+    """known: MRM ticket ids whose showcase Sofia already has (not asked again)"""
     calls = []
     for b in boards(cfg):
         for status in (b["new"], b["rework"]):
             calls.append("space='%s', status='%s', limit=100" % (b["space"], status))
+    rework = ", ".join(sorted({"'%s'" % b["rework"] for b in boards(cfg)}))
+    showcase = (
+        "\n3. A ticket back with revisions has a showcase. For every ticket listed by a call with the status "
+        "%s%s, call mcp__%s__presentation_summary with its ticket_id and return that answer's `slug` in "
+        "`showcase_slug`; null for every other ticket, and null when the answer has no slug or the call "
+        "fails (never retry it, never drop the ticket for it)."
+        % (rework, (" (except these ids, already known: %s)" % ", ".join(sorted(known))) if known else "",
+           cfg["mrm_server"]))
     return (
         "1. Call mcp__%(server)s__whoami (load the tools with ToolSearch if they are deferred) and "
         "return your own user id in `me`.\n"
@@ -69,9 +79,10 @@ def poll_prompt(cfg):
         "nothing filtered out: ticket_id, title, priority, due_date, reason, am_brief_ready, "
         "`assigned_to_id` (the ticket's own field), `designer_id` (the user_id of the row's "
         "`space.designer`, null when that is null), and `space` and `mrm_status` = the space and "
-        "status of the call that listed it. A ticket listed by two calls is returned twice. Call no "
-        "other tools and change nothing."
-        % {"server": cfg["mrm_server"], "n": len(calls), "calls": "\n".join("- " + c for c in calls)})
+        "status of the call that listed it. A ticket listed by two calls is returned twice.%(showcase)s\n"
+        "Call no other tools and change nothing."
+        % {"server": cfg["mrm_server"], "n": len(calls), "calls": "\n".join("- " + c for c in calls),
+           "showcase": showcase})
 
 
 def mine(row, me):
@@ -166,7 +177,7 @@ def build_prompt(ticket, cfg):
 HANDIN_SCHEMA = {
     "type": "object",
     "properties": {"link_added": {"type": "boolean"}, "status_set": {"type": "boolean"},
-                   "detail": {"type": "string"}},
+                   "detail": {"type": "string"}, "showcase_slug": {"type": ["string", "null"]}},
     "required": ["link_added", "status_set"],
 }
 
@@ -182,12 +193,17 @@ def status_only(ticket):
 def handin_prompt(ticket, cfg):
     args = {"id": mrm_id(ticket), "link": ticket["link"], "server": cfg["mrm_server"],
             "status": board_of(cfg, ticket)["done"], "space": board_of(cfg, ticket)["space"]}
+    # the showcase's address for the panel's "Open Showcase": read-only, and never a reason to fail the hand-in
+    args["showcase"] = (
+        "Last, whatever the calls above answered, call mcp__%(server)s__presentation_summary with "
+        "ticket_id='%(id)s' once and report its `slug` in `showcase_slug` (null when there is none or the "
+        "call fails; it changes nothing in link_added and status_set).\n" % args)
     if status_only(ticket):
         return (
             "The approved MRM ticket %(id)s had revisions to the SAME campaign: its demo link is "
             "already on the ticket. Do NOT add or change any link. Load the tool with ToolSearch if it "
             "is deferred and call it once: mcp__%(server)s__set_status with ticket_id='%(id)s', "
-            "status='%(status)s', space='%(space)s'.\n"
+            "status='%(status)s', space='%(space)s'.\n%(showcase)s"
             "Call no other tools. Report link_added = true (nothing to add) and status_set as the tool "
             "answered, and in `detail` the tool's own words for anything refused or missing." % args)
     return (
@@ -196,13 +212,13 @@ def handin_prompt(ticket, cfg):
         "1. mcp__%(server)s__add_demo_link with ticket_id='%(id)s', url='%(link)s'.\n"
         "2. Only when step 1 succeeded (a link that is already there counts as success): "
         "mcp__%(server)s__set_status with ticket_id='%(id)s', status='%(status)s', "
-        "space='%(space)s'.\n"
+        "space='%(space)s'.\n%(showcase)s"
         "Call no other tools. Report link_added and status_set as the tools answered, and in "
         "`detail` the tool's own words for anything refused or missing (e.g. a checklist)." % args)
 
 
 def handin_cmd(cfg, ticket):
-    tools = ["mcp__%s__set_status" % cfg["mrm_server"]]
+    tools = ["mcp__%s__set_status" % cfg["mrm_server"], "mcp__%s__presentation_summary" % cfg["mrm_server"]]
     if not status_only(ticket):
         tools.insert(0, "mcp__%s__add_demo_link" % cfg["mrm_server"])
     cmd = [cfg["claude_bin"], "-p", handin_prompt(ticket, cfg), "--output-format", "json",
@@ -214,13 +230,13 @@ def handin_cmd(cfg, ticket):
     return cmd + list(cfg.get("extra_poll_args") or [])
 
 
-def poll_cmd(cfg):
-    cmd = [cfg["claude_bin"], "-p", poll_prompt(cfg), "--output-format", "json",
+def poll_cmd(cfg, known=()):
+    cmd = [cfg["claude_bin"], "-p", poll_prompt(cfg, known), "--output-format", "json",
            "--json-schema", json.dumps(POLL_SCHEMA),
            "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
            "--no-session-persistence",
            "--allowedTools", "mcp__%s__list_tickets" % cfg["mrm_server"],
-           "mcp__%s__whoami" % cfg["mrm_server"]]
+           "mcp__%s__whoami" % cfg["mrm_server"], "mcp__%s__presentation_summary" % cfg["mrm_server"]]
     if cfg.get("poll_model"):
         cmd += ["--model", cfg["poll_model"]]
     return cmd + list(cfg.get("extra_poll_args") or [])
