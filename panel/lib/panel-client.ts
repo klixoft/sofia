@@ -404,7 +404,11 @@ export function start(me: Me): () => void {
 
   async function load() {
     if (busy) return; busy = true;
-    try { S = await api("/api/state" + (sel ? "?ticket=" + encodeURIComponent(sel) : "")); render(); }
+    try { S = await api("/api/state" + (sel ? "?ticket=" + encodeURIComponent(sel) : ""));
+      // A Sofia older than 0.1.58 does not offer "I'll handle it" on a ticket she has not taken; she accepts the press anyway.
+      for (const t of [...(S.tickets || []), S.selected]) if (t?.actions && ["backlog", "hold"].includes(t.state) && !t.actions.some((a: any) => a.data.startsWith("mn:")))
+        t.actions.push({ text: "✋ I'll handle it", data: "mn:" + t.id, style: "", confirm: null });
+      render(); }
     catch (e: any) { $("#alive").className = "down"; $("#status").textContent = "No connection"; $("#banners").innerHTML = `<div class="banner bad">No connection to the panel (${esc(e.message)}). Check your internet connection.</div>`; }
     finally { busy = false; }
   }
