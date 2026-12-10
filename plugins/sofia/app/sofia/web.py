@@ -217,7 +217,7 @@ def ticket_card(t, cfg, state, now):
         actions.append(("🔁 Apply revisions", "rw:" + t["id"], "primary", None))
     if t["state"] == "review":
         actions.append(("✅ Approve and hand in to MRM", "ap:" + t["id"], "primary", None))
-    if t["state"] not in ("manual", "closed", "backlog", "hold", "approved"):
+    if t["state"] not in ("manual", "closed", "approved"):   # also a ticket Sofia has not taken yet
         actions.append(("✋ I'll handle it", "mn:" + t["id"], "", None))
     if t["state"] in RESTARTABLE:
         actions.append(("Rebuild from scratch", "rs:" + t["id"], "danger",
