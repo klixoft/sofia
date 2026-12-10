@@ -432,14 +432,28 @@ export function start(me: Me): () => void {
   document.addEventListener("click", onDocClick);
   document.addEventListener("keydown", onKey);
   $("#attach").onclick = () => $("#fileinput").click();
-  $("#fileinput").onchange = (e: any) => {
-    file = e.target.files[0] || null; const fb = $("#filebox"); fb.style.display = file ? "block" : "none";
-    fb.innerHTML = file ? "Attached: " + esc(file.name) + ' <a href="#" id="unfile">remove</a>' : "";
-    if (file) $("#unfile").onclick = (ev: any) => { ev.preventDefault(); file = null; $("#fileinput").value = ""; fb.style.display = "none"; };
+  const attach = (f: File | null) => {
+    file = f; const fb = $("#filebox"); fb.style.display = f ? "block" : "none";
+    const old = fb.querySelector("img"); if (old) URL.revokeObjectURL(old.src);
+    fb.innerHTML = f ? (f.type.startsWith("image/") ? `<img src="${URL.createObjectURL(f)}" alt="">` : "") + "Attached: " + esc(f.name) + ' <a href="#" id="unfile">remove</a>' : "";
+    if (f) $("#unfile").onclick = (ev: any) => { ev.preventDefault(); $("#fileinput").value = ""; attach(null); };
   };
+  $("#fileinput").onchange = (e: any) => attach(e.target.files[0] || null);
   const ta = $("#text");
   ta.oninput = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 180) + "px"; };
   ta.onkeydown = (e: any) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } };
+  // A screenshot or a copied picture pasted into the message field becomes the attachment; pasted text stays text.
+  ta.onpaste = (e: ClipboardEvent) => {
+    const item = [...(e.clipboardData?.items || [])].find(i => i.kind === "file" && i.type.startsWith("image/"));
+    const f = item?.getAsFile();
+    if (!f) return;
+    e.preventDefault();
+    const d = new Date(), two = (n: number) => String(n).padStart(2, "0");
+    const plain = !f.name || /^image\.\w+$/i.test(f.name);
+    const name = plain ? `screenshot-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.${(f.type.split("/")[1] || "png").replace("jpeg", "jpg")}` : f.name;
+    $("#fileinput").value = ""; attach(new File([f], name, { type: f.type }));
+    toast("Picture attached");
+  };
   $("#send").onclick = send;
   async function send() {
     const text = ta.value.trim();
@@ -453,7 +467,7 @@ export function start(me: Me): () => void {
         body.file = { url: blob.url, name: file.name };
       }
       await api("/api/send", body);
-      ta.value = ""; ta.oninput(); file = null; $("#fileinput").value = ""; $("#filebox").style.display = "none"; lastFeed = "";
+      ta.value = ""; ta.oninput(); $("#fileinput").value = ""; attach(null); lastFeed = "";
       toast("Sent to Sofia"); soon();
     } catch (e: any) { toast("Not sent: " + e.message); }
     finally { $("#send").disabled = false; }
