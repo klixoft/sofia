@@ -56,6 +56,9 @@ function orb(canvas: HTMLCanvasElement): () => void {
   return () => { cancelAnimationFrame(frame); document.removeEventListener("visibilitychange", wake); };
 }
 
+const FIND = `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.2 13.2 17 17"/></svg>`;
+const CLOSE = `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>`;
+
 type Column = { key: string; title: string; groups: string[]; empty: string };
 const COLUMNS: Column[] = [
   { key: "todo", title: "To do", groups: ["new", "queue", "manual"], empty: "No tickets are waiting. Check MRM to look for new ones." },
@@ -196,6 +199,39 @@ export function start(me: Me): () => void {
   const linksOf = (t: any) => (t.showcase ? `<a class="flow" href="${esc(t.showcase)}" target="_blank" rel="noopener">Open Showcase</a>` : "")
     + (t.link ? `<a class="flow" href="${esc(t.link)}" target="_blank" rel="noopener">Open in Flow</a>` : "");
 
+  // the order inside a column: the nearest due date first (no date last), then the higher priority
+  const rank = (p: any) => { const x = String(p ?? "").toLowerCase(); return /urgent|critical/.test(x) ? 0 : /high/.test(x) ? 1 : /low/.test(x) ? 3 : 2; };
+  const dueAt = (d: any) => { const x = d ? +new Date(d) : NaN; return isNaN(x) ? Infinity : x; };
+  const byDue = (a: any, b: any) => { const x = dueAt(a.due), y = dueAt(b.due); return (x === y ? 0 : x - y) || rank(a.priority) - rank(b.priority); };
+
+  // the search of one column: its words are kept here while the column's search is open
+  const finding: Record<string, string> = {};
+  function filter(key: string) {
+    const col = document.querySelector(`.col.${key}`) as any;
+    if (!col) return;
+    const words = (finding[key] ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    const cards = [...col.querySelectorAll(".card")] as any[];
+    for (const el of cards) {
+      const text = el.textContent.toLowerCase(), hit = words.every((w) => text.includes(w));
+      el.hidden = !hit; if (hit) shown++;
+    }
+    let none = col.querySelector(".nomatch");
+    if (cards.length && !shown) {
+      if (!none) { none = document.createElement("p"); none.className = "none nomatch"; none.textContent = "Nothing matches."; col.querySelector(".cards").append(none); }
+    } else none?.remove();
+    col.querySelector("[data-find]")?.classList.toggle("on", key in finding);
+  }
+  function find(key: string, open: boolean) {
+    const box = document.querySelector(`.find[data-col=${key}]`) as any;
+    if (open) finding[key] = finding[key] ?? ""; else delete finding[key];
+    if (!box) return;
+    box.hidden = !open;
+    const input = box.querySelector("input");
+    if (open) input.focus(); else input.value = "";
+    filter(key);
+  }
+
   function card(t: any) {
     const main = t.actions.filter((a: any) => a.style === "primary");
     const acts = main.map((a: any) => `<button class="btn small primary" data-tid="${esc(t.id)}" data-act="${t.actions.indexOf(a)}">${esc(plain(a.text))}</button>`).join("");
@@ -308,20 +344,32 @@ export function start(me: Me): () => void {
 
     const running = s.tickets.filter((t: any) => t.state === "running").length;
     const html = COLUMNS.map((col) => {
-      const ts = s.tickets.filter((t: any) => col.groups.includes(t.group));
-      const mine = col.key === "todo" ? drafts() : [];
+      const ts = s.tickets.filter((t: any) => col.groups.includes(t.group)).sort(byDue);
+      const mine = (col.key === "todo" ? drafts() : []).sort(byDue);
       const untaken = ts.filter((t: any) => t.group === "new").length;
       const count = col.key === "work" ? `${running} of ${s.max_parallel}` : String(ts.length + mine.length);
-      const tools = col.key === "todo" && untaken > 1 ? `<span class="tools"><button class="btn small" data-press="takeall">Take all</button></span>` : "";
+      const tools = `<span class="tools">${col.key === "todo" && untaken > 1 ? `<button class="btn small" data-press="takeall">Take all</button>` : ""}<button class="btn small quiet icon" data-find="${col.key}" aria-label="Search in ${col.title}" title="Search">${FIND}</button></span>`;
       return `<section class="col ${col.key}${ts.length ? " has" : ""}" aria-label="${col.title}">
         <header><h2>${col.title}</h2><span class="n">${count}</span>${tools}</header>
+        <label class="find" data-col="${col.key}"${col.key in finding ? "" : " hidden"}>${FIND}<input type="search" placeholder="Search ${col.title}" aria-label="Search in ${col.title}" autocomplete="off" spellcheck="false"><button type="button" class="x" aria-label="Close the search">${CLOSE}</button></label>
         <div class="cards">${ts.length + mine.length ? mine.map(draftCard).join("") + ts.map(card).join("") : `<p class="none">${col.empty}</p>`}</div>
       </section>`;
     }).join("");
     if (html !== lastBoard) {
       lastBoard = html;
       const board = $("#board"), tops = [...board.querySelectorAll(".cards")].map((el: any) => el.scrollTop);
+      const typing = (document.activeElement as any)?.closest?.(".find")?.dataset.col, caret = (document.activeElement as any)?.selectionStart;
       board.innerHTML = html;
+      board.querySelectorAll(".find").forEach((box: any) => {
+        const key = box.dataset.col, input = box.querySelector("input");
+        input.value = finding[key] ?? "";
+        input.oninput = () => { finding[key] = input.value; filter(key); };
+        input.onkeydown = (e: any) => { if (e.key === "Escape") { e.stopPropagation(); find(key, false); } };
+        box.querySelector(".x").onclick = (e: any) => { e.preventDefault(); find(key, false); };
+        filter(key);
+        if (typing === key) { input.focus(); try { input.setSelectionRange(caret, caret); } catch {} }
+      });
+      board.querySelectorAll("[data-find]").forEach((el: any) => el.onclick = () => find(el.dataset.find, !(el.dataset.find in finding)));
       board.querySelectorAll(".cards").forEach((el: any, i: number) => { el.scrollTop = tops[i] || 0; });
       board.querySelectorAll(".card").forEach((el: any) => {
         const open = () => { if (el.dataset.draft) openRequest(el.dataset.draft); else { closeRequest(); select(el.dataset.id); } };
