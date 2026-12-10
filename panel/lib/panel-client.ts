@@ -161,17 +161,31 @@ export function start(me: Me): () => void {
     toast("Saved as a draft. It goes to MRM once this form is connected.");
   }
   const draftCard = (d: any) => `<article class="card draft ${req === d.id ? "sel" : ""}" data-draft="${esc(d.id)}" tabindex="0" role="button" aria-label="Open the draft request for ${esc(d.brand)}">
-      <div class="tags"><span class="tag">Draft</span><span class="tag ${d.reason === "proactive" ? "proactive" : "ready"}">${d.reason === "proactive" ? "Proactive" : "RFP"}</span>${d.priority === "high" ? `<span class="tag prio">high</span>` : ""}${d.due ? `<span class="due">Due ${esc(due(d.due))}</span>` : ""}</div>
+      <div class="tags"><span class="tag">Draft</span><span class="tag ${d.reason === "proactive" ? "proactive" : "ready"}">${d.reason === "proactive" ? "Proactive" : "RFP"}</span>${d.priority === "high" ? gauge("high") : ""}${d.due ? `<span class="due">Due ${esc(due(d.due))}</span>` : ""}</div>
       <h3>${esc(d.brand)}${d.agency ? " - " + esc(d.agency) : ""}</h3>
       <p class="brief">${esc(d.brief)}</p>
       <p class="state"><i></i>Not sent to MRM yet${d.formats.length ? " · " + esc(d.formats.join(", ")) : ""}</p>
     </article>`;
 
+  // the priority as a small gauge: how far the arc is filled and where the needle points
+  function gauge(priority: any) {
+    const p = String(priority ?? "").toLowerCase();
+    const level = /urgent|critical/.test(p) ? 3 : /high/.test(p) ? 2 : /medium|normal/.test(p) ? 1 : /low/.test(p) ? 0 : -1;
+    if (level < 0) return "";
+    const [name, fill, angle] = ([["low", 26, 152], ["medium", 55, 84], ["high", 82, 34], ["urgent", 100, 6]] as [string, number, number][])[level];
+    const a = angle * Math.PI / 180, x = (12 + Math.cos(a) * 7.4).toFixed(2), y = (13 - Math.sin(a) * 7.4).toFixed(2);
+    const label = name[0].toUpperCase() + name.slice(1) + " priority";
+    return `<span class="gauge ${name}" title="${label}" role="img" aria-label="${label}"><svg viewBox="0 0 24 16" width="24" height="16" fill="none" stroke-linecap="round">
+      <path class="track" d="M2.5 13A9.5 9.5 0 0 1 21.5 13" stroke-width="3.2"/>
+      <path class="fill" d="M2.5 13A9.5 9.5 0 0 1 21.5 13" stroke-width="3.2" pathLength="100" stroke-dasharray="${fill} 100"/>
+      <path class="needle" d="M12 13L${x} ${y}" stroke-width="1.7"/><circle class="hub" cx="12" cy="13" r="2"/></svg></span>`;
+  }
+
   const tagsOf = (t: any) => [
     `<span class="tag ${t.brief}">${esc(t.brief_label)}</span>`,
     t.rework ? `<span class="tag rework">Rework</span>` : "",
     t.board ? `<span class="tag">${esc(t.board)}</span>` : "",
-    t.priority && /urgent|high/i.test(t.priority) ? `<span class="tag prio">${esc(t.priority)}</span>` : "",
+    gauge(t.priority),
   ].filter(Boolean).join("");
   const statusOf = (t: any) => t.state === "running"
     ? `Building for ${t.minutes ?? 0} min${t.quiet ? `, quiet for ${t.quiet} min` : ""}`

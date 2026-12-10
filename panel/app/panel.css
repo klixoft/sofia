@@ -1,13 +1,13 @@
 /* The web panel: a board of project cards and a chat drawer. Colours come from the SofiaPulse logo's violet. */
 :root{
-  --bg:#f4f2f9; --lane:#ebe8f3; --card:#fff; --ink:#191624; --muted:#6a657a; --line:#dedaea;
+  --bg:#f4f2f9; --lane:#e9e5f2; --card:#fff; --ink:#191624; --muted:#6a657a; --line:#dedaea;
   --accent:#6b3fe6; --accent-ink:#fff; --accent-soft:#ebe4ff;
   --ok:#17804f; --ok-soft:#dcf3e7; --warn:#96600a; --warn-soft:#fbeed3; --bad:#c23535; --bad-soft:#fbe3e3;
   --lift:0 1px 0 rgba(25,22,36,.04),0 6px 18px -10px rgba(40,24,90,.35);
   --deep:0 24px 60px -20px rgba(25,16,60,.45);
 }
 @media (prefers-color-scheme: dark){:root{
-  --bg:#100e17; --lane:#17141f; --card:#211d2c; --ink:#efecf7; --muted:#a09bb1; --line:#2f2a3d;
+  --bg:#100e17; --lane:#17141f; --card:#272235; --ink:#efecf7; --muted:#a09bb1; --line:#2f2a3d;
   --accent:#a882f5; --accent-ink:#1a1030; --accent-soft:#2c2347;
   --ok:#5fd09a; --ok-soft:#15301f; --warn:#e9b650; --warn-soft:#382b10; --bad:#f47c7c; --bad-soft:#3b1a1c;
   --lift:0 1px 0 rgba(255,255,255,.03) inset; --deep:0 24px 60px -10px rgba(0,0,0,.7);
@@ -72,19 +72,21 @@ h1,h2,h3,p{margin:0}
 /* the one column where a person has to act carries the brand colour, only while something waits there */
 .col.you.has{background:color-mix(in srgb,var(--accent) 13%,var(--lane));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent)}
 .col.you.has h2{color:var(--accent)}
-.col.done .card{background:transparent;border-color:var(--line);box-shadow:none}
-.col.done .card h3{font-weight:500;color:var(--muted)}
 
 .card{background:var(--card);border:1px solid transparent;border-radius:11px;padding:11px 12px 12px;cursor:pointer;box-shadow:var(--lift);display:flex;flex-direction:column;gap:7px;transition:border-color .15s,transform .15s}
 .card:hover{border-color:color-mix(in srgb,var(--accent) 45%,transparent);transform:translateY(-1px)}
 .card.sel{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 25%,transparent)}
-.card h3{font-size:14.5px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+.card h3{font-size:14.5px;font-weight:700;color:var(--ink);line-height:1.3;overflow-wrap:anywhere}
 .tags{display:flex;flex-wrap:wrap;gap:5px;align-items:center;min-height:20px}
 .tag{border-radius:5px;padding:1px 7px;font-size:11.5px;font-weight:600;background:var(--lane);color:var(--muted)}
 .tag.proactive{background:var(--ok-soft);color:var(--ok)}
 .tag.ready{background:var(--accent-soft);color:var(--accent)}
-.tag.notready,.tag.prio{background:var(--warn-soft);color:var(--warn)}
+.tag.notready{background:var(--warn-soft);color:var(--warn)}
 .tag.rework{background:var(--bad-soft);color:var(--bad)}
+.gauge{display:inline-flex;line-height:0;--g:#2fae6e} .gauge.medium{--g:#eaa823} .gauge.high,.gauge.urgent{--g:#e5484d}
+.gauge .track{stroke:color-mix(in srgb,var(--ink) 13%,transparent)} .gauge .fill{stroke:var(--g)}
+.gauge .needle{stroke:var(--ink)} .gauge .hub{fill:var(--ink);stroke:var(--card);stroke-width:1.2}
+.gauge.urgent svg{filter:drop-shadow(0 0 3px color-mix(in srgb,var(--bad) 60%,transparent))}
 .due{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap}
 .state,.dstatus{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12.5px}
 .state i,.dstatus i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--muted)}
