@@ -62,12 +62,13 @@ h1,h2,h3,p{margin:0}
 
 /* board */
 .board{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,minmax(250px,1fr));gap:12px;overflow-x:auto;scroll-snap-type:x proximity}
-.col{background:var(--lane);border-radius:14px;display:flex;flex-direction:column;min-height:0;scroll-snap-align:start}
+.col.todo .cards{padding-bottom:118px}
+.col{position:relative;background:var(--lane);border-radius:14px;display:flex;flex-direction:column;min-height:0;scroll-snap-align:start}
 .col>header{display:flex;align-items:center;gap:8px;padding:13px 14px 9px}
 .col h2{font-size:14px;font-weight:650;letter-spacing:-.005em}
 .col .n{color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}
 .col>header .tools{margin-left:auto;display:flex;gap:6px}
-.cards{flex:1;overflow-y:auto;padding:2px 8px 92px;display:flex;flex-direction:column;gap:8px}
+.cards{flex:1;overflow-y:auto;padding:2px 8px 10px;display:flex;flex-direction:column;gap:8px}
 .col>header .tools .icon{padding:0;width:28px;height:28px;color:var(--muted)} .col>header .tools .icon:hover,.col>header .tools .icon.on{color:var(--accent)}
 .find{display:flex;align-items:center;gap:7px;margin:0 8px 8px;padding:0 6px 0 10px;height:34px;background:var(--card);border:1px solid var(--line);border-radius:9px;color:var(--muted)}
 .find[hidden],.card[hidden]{display:none}
@@ -79,8 +80,9 @@ h1,h2,h3,p{margin:0}
 .col.you.has{background:color-mix(in srgb,var(--accent) 13%,var(--lane));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent)}
 .col.you.has h2{color:var(--accent)}
 
-.card{background:var(--card);border:1px solid transparent;border-radius:11px;padding:11px 12px 12px;cursor:pointer;box-shadow:var(--lift);display:flex;flex-direction:column;gap:7px;transition:border-color .15s,transform .15s}
-.card:hover{border-color:color-mix(in srgb,var(--accent) 45%,transparent);transform:translateY(-1px)}
+.card{background:color-mix(in srgb,var(--card) 50%,transparent);border:1px solid transparent;border-radius:11px;padding:11px 12px 12px;cursor:pointer;display:flex;flex-direction:column;gap:7px;transition:border-color .15s,background .15s,box-shadow .2s,transform .15s}
+.card:hover,.card.sel{background:color-mix(in srgb,var(--card) 75%,transparent)}
+.card:hover{border-color:color-mix(in srgb,var(--accent) 45%,transparent);transform:translateY(-1px);box-shadow:0 12px 34px rgb(40 22 90/.09)}
 .card.sel{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 25%,transparent)}
 .card h3{font-size:14.5px;font-weight:700;color:var(--ink);line-height:1.3;overflow-wrap:anywhere}
 .tags{display:flex;flex-wrap:wrap;gap:5px;align-items:center;min-height:20px}
@@ -144,12 +146,12 @@ h1,h2,h3,p{margin:0}
 .compose .btn{height:38px}
 
 /* new request: the floating orb at the bottom, and its popup */
-.orb{position:fixed;left:50%;bottom:18px;width:88px;height:88px;margin-left:-44px;padding:0;border:0;background:none;border-radius:50%;color:#fff;display:grid;place-items:center;z-index:4;animation:hover 5s ease-in-out infinite;transition:opacity .2s,scale .2s}
+.orb{position:absolute;left:50%;bottom:6px;width:112px;height:112px;margin-left:-56px;padding:0;border:0;background:none;border-radius:50%;color:#fff;display:grid;place-items:center;z-index:1;animation:hover 5s ease-in-out infinite;transition:opacity .2s,scale .2s}
 .orb canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.orb svg{position:relative;filter:drop-shadow(0 0 6px #c58bff)}
+.orb svg{position:relative;filter:drop-shadow(0 0 7px #ff9df5)}
 .orb:hover{scale:1.08} .orb:active{scale:.96}
-.orb:focus-visible{outline-offset:-10px}
-.drawer.open~.orb,.modal.open~.orb{opacity:0;pointer-events:none}
+.orb:focus-visible{outline-offset:-14px}
+body>.orb,.app>.orb{display:none}
 @keyframes hover{50%{translate:0 -7px}}
 .modal{position:fixed;left:50%;top:50%;width:min(580px,calc(100vw - 24px));max-height:min(820px,calc(100dvh - 32px));background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--deep);display:flex;flex-direction:column;overflow:hidden;z-index:5;translate:-50% -46%;scale:.97;opacity:0;visibility:hidden;transition:translate .22s cubic-bezier(.2,.8,.2,1),scale .22s,opacity .18s,visibility 0s .22s}
 .modal.open{translate:-50% -50%;scale:1;opacity:1;visibility:visible;transition:translate .22s cubic-bezier(.2,.8,.2,1),scale .22s,opacity .18s}

@@ -5,55 +5,86 @@
 // who wrote them; the signed-in address is in the header.
 import { upload } from "@vercel/blob/client";
 
-/** The floating "new request" orb: a dark glass ball with a crackling violet rim and glowing dust that settles
- *  at the bottom and swirls (canvas 2D, no library). Still when the tab is hidden or motion is reduced. */
+/** The floating "new request" orb, after React Bits' Crystalized Ball: a black glass ball, a thin crackling
+ *  electric rim, and fine glowing dust that lies in the bottom of the ball and swirls with the cursor
+ *  (canvas 2D, no library). Still when the tab is hidden or motion is reduced. */
 function orb(canvas: HTMLCanvasElement): () => void {
   const g = canvas.getContext("2d");
   if (!g) return () => {};
-  const size = canvas.width, c = size / 2, R = size * 0.36;
-  let seed = 7;
+  const size = canvas.width, c = size / 2, R = size * 0.34, px = size / 112;   // px: one CSS pixel
+  let seed = 11;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const dust = Array.from({ length: 170 }, () => {
-    const depth = Math.pow(rnd(), 0.55);                      // most of the dust lies low in the ball
-    return { y: -0.75 + depth * 1.65, a: rnd() * Math.PI * 2, r: 0.15 + rnd() * 0.85, v: 0.15 + rnd() * 0.5, s: 0.5 + rnd() * 1.3, t: rnd() * 6 };
+  // dust: points inside the ball, far denser toward the bottom, each on its own circle around the vertical axis
+  const dust = Array.from({ length: 1500 }, () => {
+    const y = 1 - 1.9 * Math.pow(rnd(), 2.3);                 // 1 = bottom … -0.9 = near the top
+    const reach = Math.sqrt(Math.max(0, 1 - y * y));
+    return { y, r: reach * Math.sqrt(rnd()), a: rnd() * 6.283, v: 0.25 + rnd() * 0.6, tw: rnd() * 6.283, big: rnd() > 0.93, hot: rnd() > 0.75 };
   });
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let frame = 0, fast = 1;
+  let frame = 0, last = 0, turn = 0, spin = 0, lean = 0, leanTo = 0, mx = 0, boost = 1;
+  const jitter = new Float32Array(96); let jitterAt = -1;
+
+  function rim(t: number, width: number, blur: number, color: string, amp: number, phase: number) {
+    g!.beginPath();
+    for (let i = 0; i <= 192; i++) {
+      const a = (i / 192) * 6.283, k = i % 192;
+      const smooth = Math.sin(a * 7 + t * 3.1 + phase) * 0.5 + Math.sin(a * 17 - t * 5.3 + phase * 2) * 0.35 + Math.sin(a * 31 + t * 9.7) * 0.25;
+      const spark = jitter[(k >> 1) % 96] * (k & 1 ? 0.6 : 1);
+      const r = R + (smooth * 0.8 + spark * 1.0) * amp * px;
+      g!.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r);
+    }
+    g!.closePath(); g!.lineJoin = "round"; g!.lineWidth = width * px; g!.strokeStyle = color; g!.shadowColor = "#ff5cf0"; g!.shadowBlur = blur * px; g!.stroke();
+  }
+
   function draw(ms: number) {
-    const t = ms / 1000;
+    const t = ms / 1000, dt = Math.min(0.05, last ? t - last : 0.016); last = t;
+    spin *= Math.pow(0.12, dt); turn += dt * (0.35 * boost + spin); lean += (leanTo - lean) * Math.min(1, dt * 4);
+    const tick = Math.floor(t * 22);
+    if (tick !== jitterAt) { jitterAt = tick; for (let i = 0; i < 96; i++) jitter[i] = Math.random() * 2 - 1; }
+
     g!.clearRect(0, 0, size, size);
-    const glass = g!.createRadialGradient(c - R * 0.3, c - R * 0.4, R * 0.1, c, c, R);
-    glass.addColorStop(0, "#3a2466"); glass.addColorStop(1, "#150d2b");
-    g!.fillStyle = glass; g!.beginPath(); g!.arc(c, c, R, 0, Math.PI * 2); g!.fill();
-    g!.save(); g!.beginPath(); g!.arc(c, c, R - 2, 0, Math.PI * 2); g!.clip();
+    g!.shadowBlur = 0;
+    const halo = g!.createRadialGradient(c, c, R * 0.92, c, c, R * 1.42);          // the glow around the ball
+    halo.addColorStop(0, "rgba(232,90,255,.42)"); halo.addColorStop(1, "rgba(232,90,255,0)");
+    g!.fillStyle = halo; g!.fillRect(0, 0, size, size);
+    const glass = g!.createRadialGradient(c, c + R * 0.55, R * 0.1, c, c, R);       // black glass, a faint glow from the dust below
+    glass.addColorStop(0, "#2a0b33"); glass.addColorStop(0.55, "#0d0512"); glass.addColorStop(1, "#060308");
+    g!.fillStyle = glass; g!.beginPath(); g!.arc(c, c, R, 0, 6.283); g!.fill();
+
+    g!.save(); g!.beginPath(); g!.arc(c, c, R - px, 0, 6.283); g!.clip();
     for (const p of dust) {
-      const y = p.y * R * 0.92, half = Math.sqrt(Math.max(0, R * R - y * y)) * p.r;
-      const x = Math.cos(p.a + t * p.v * fast) * half;       // each grain circles the ball's axis: the swirl
-      const far = Math.sin(p.a + t * p.v * fast) < 0;
-      g!.globalAlpha = (far ? 0.35 : 0.9) * (0.55 + 0.45 * Math.sin(t * 2 + p.t));
-      g!.fillStyle = p.s > 1.4 ? "#ffe9ff" : "#d08bff";
-      g!.fillRect(c + x, c + y, p.s, p.s);
+      const a = p.a + turn * p.v, depth = Math.sin(a);                              // depth: -1 far … 1 near
+      const x = Math.cos(a) * p.r + lean * (0.25 + 0.2 * depth) * (0.4 + 0.6 * Math.max(0, p.y));
+      if (x * x + p.y * p.y > 0.96) continue;
+      const glow = (0.45 + 0.35 * depth) * (0.6 + 0.4 * Math.sin(t * 2.4 + p.tw));
+      g!.globalAlpha = Math.max(0.08, Math.min(1, glow + (p.big ? 0.3 : 0)));
+      g!.fillStyle = p.big ? "#fff0ff" : p.hot ? "#ffb3f6" : "#d865f0";
+      const s = (p.big ? 1.25 : 0.7) * px * (0.8 + 0.25 * depth);
+      g!.fillRect(c + x * R - s / 2, c + p.y * R * 0.97 - s / 2, s, s);
     }
     g!.restore(); g!.globalAlpha = 1;
-    for (const [width, blur, color] of [[5, 22, "#a05bff"], [2.2, 8, "#f3c4ff"]] as [number, number, string][]) {
-      g!.beginPath();
-      for (let i = 0; i <= 120; i++) {
-        const a = (i / 120) * Math.PI * 2;
-        const crackle = Math.sin(a * 9 + t * 5) * 0.9 + Math.sin(a * 23 - t * 8) * 0.7 + Math.sin(a * 41 + t * 13) * 0.45;
-        const r = R + crackle * (width > 3 ? 1.1 : 1.6);
-        g!.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r);
-      }
-      g!.closePath(); g!.lineWidth = width; g!.strokeStyle = color; g!.shadowColor = "#b46bff"; g!.shadowBlur = blur; g!.stroke();
-    }
+
+    rim(t, 3.2, 9, "rgba(240,110,255,.55)", 0.9, 0);                               // the wide soft arc
+    rim(t, 1.5, 5, "#ff9bf6", 1.25, 1.7);                                           // the crackle
+    rim(t, 0.8, 3, "#ffffff", 1.0, 0.6);                                            // the white-hot core
     g!.shadowBlur = 0;
     if (!still && !document.hidden) frame = requestAnimationFrame(draw);
   }
-  const wake = () => { if (!still && !document.hidden) { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); } };
+
+  const wake = () => { if (!still && !document.hidden) { cancelAnimationFrame(frame); last = 0; frame = requestAnimationFrame(draw); } };
+  // the dust follows the cursor: moving it sideways stirs the ball, and the dust leans to the cursor's side
+  const move = (e: PointerEvent) => {
+    const box = canvas.getBoundingClientRect(), dx = e.clientX - mx; mx = e.clientX;
+    const near = Math.max(0, 1 - Math.hypot(e.clientX - (box.left + box.width / 2), e.clientY - (box.top + box.height / 2)) / 420);
+    spin = Math.max(-7, Math.min(7, spin + dx * 0.035 * near));
+    leanTo = Math.max(-1, Math.min(1, (e.clientX - (box.left + box.width / 2)) / 260)) * near;
+  };
   const host = canvas.parentElement!;
-  host.onmouseenter = () => { fast = 2.6; }; host.onmouseleave = () => { fast = 1; };
+  host.onmouseenter = () => { boost = 2.4; }; host.onmouseleave = () => { boost = 1; };
   document.addEventListener("visibilitychange", wake);
+  document.addEventListener("pointermove", move, { passive: true });
   draw(0); wake();
-  return () => { cancelAnimationFrame(frame); document.removeEventListener("visibilitychange", wake); };
+  return () => { cancelAnimationFrame(frame); document.removeEventListener("visibilitychange", wake); document.removeEventListener("pointermove", move); };
 }
 
 const FIND = `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.2 13.2 17 17"/></svg>`;
@@ -359,7 +390,9 @@ export function start(me: Me): () => void {
       lastBoard = html;
       const board = $("#board"), tops = [...board.querySelectorAll(".cards")].map((el: any) => el.scrollTop);
       const typing = (document.activeElement as any)?.closest?.(".find")?.dataset.col, caret = (document.activeElement as any)?.selectionStart;
+      const ball = $("#orb"); ball.remove();   // it lives at the bottom of To do: taken out while the board is redrawn
       board.innerHTML = html;
+      board.querySelector(".col.todo").append(ball);
       board.querySelectorAll(".find").forEach((box: any) => {
         const key = box.dataset.col, input = box.querySelector("input");
         input.value = finding[key] ?? "";

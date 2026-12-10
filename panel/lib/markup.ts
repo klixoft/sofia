@@ -96,7 +96,7 @@ export const MARKUP = `<div class="app">
   </form>
 </aside>
 <button class="orb" id="orb" aria-label="New request" title="New request">
-  <canvas width="176" height="176" aria-hidden="true"></canvas>
+  <canvas width="336" height="336" aria-hidden="true"></canvas>
   <svg viewBox="0 0 20 20" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
 </button>
 <div class="toast" id="toast"></div>
