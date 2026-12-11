@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import config, relay, runner, showcase
+from . import config, lobby, relay, runner, showcase
 from .daemon import Sofia
 from .telegram import Telegram, TelegramError
 
@@ -210,6 +210,7 @@ def cmd_run(_args):
     lock = single_instance()
     if not lock:
         sys.exit("София уже запущена." + (" Панель: " + web_url(cfg) if web_mode else ""))
+    lobby.start(cfg)   # the MRM Lobby's campaign chat, when `sofia lobby` turned it on
     if not web_mode:
         try:
             Sofia(cfg).run()
@@ -475,7 +476,38 @@ def cmd_relay(args):
     return 0
 
 
-COMMANDS = {"relay": cmd_relay, "restart": cmd_restart, "setup": cmd_setup, "doctor": cmd_doctor, "run": cmd_run, "status": cmd_status,
+def cmd_lobby(args):
+    """The MRM Lobby's campaign chat: `sofia lobby <secret file> [MRM API address]`, `sofia lobby off`. The secret
+    (MRM's SOFIA_LOBBY_SECRET) is read from a file, never typed into the command line or shown."""
+    cfg = config.load_config()
+    if args[:1] == ["off"]:
+        cfg["lobby_secret"] = None
+        config.save_config(cfg)
+        print("Lobby chat is off. Restart Sofia: sofia restart")
+        return 0
+    if not args:
+        print("sofia lobby <file with the secret> [MRM API address] — turn on the Lobby campaign chat; "
+              "sofia lobby off — turn it off.\nNow: " + ("on · " + cfg["lobby_api"] if lobby.configured(cfg)
+                                                         else "off" + ("" if relay.configured(cfg)
+                                                                       else " (connect the panel first: sofia relay)")))
+        return 0
+    try:
+        with open(args[0], encoding="utf-8") as f:
+            secret = f.read().strip()
+    except OSError as e:
+        sys.exit("Can't read %s: %s" % (args[0], e))
+    if not secret:
+        sys.exit("%s is empty" % args[0])
+    cfg["lobby_secret"] = secret
+    if len(args) > 1:
+        cfg["lobby_api"] = args[1].rstrip("/")
+    config.save_config(cfg)
+    print("Lobby chat is on (%s)%s. Restart Sofia: sofia restart" % (
+        cfg["lobby_api"], "" if relay.configured(cfg) else "; it also needs the panel's Redis: sofia relay"))
+    return 0
+
+
+COMMANDS = {"lobby": cmd_lobby, "relay": cmd_relay, "restart": cmd_restart, "setup": cmd_setup, "doctor": cmd_doctor, "run": cmd_run, "status": cmd_status,
             "install": cmd_install, "uninstall": cmd_uninstall, "showcase": showcase.main, "open": cmd_open}
 
 
@@ -488,6 +520,7 @@ def main(argv=None):
               "sofia install    запустить сейчас и при каждом входе (macOS, Windows)\n"
               "sofia open       открыть веб-панель в браузере\n"
               "sofia relay      подключить панель на Vercel (файл .env от vercel env pull)\n"
+              "sofia lobby      чат кампаний в Лобби MRM (файл с секретом)\n"
               "sofia restart    перезапустить (после обновления)\n"
               "sofia uninstall  убрать автозапуск\n"
               "sofia status     что сейчас в работе\n"

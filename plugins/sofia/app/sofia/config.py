@@ -49,6 +49,11 @@ DEFAULTS = {
     "relay_url": None,
     "relay_token": None,
     "panel_url": None,
+    # the MRM Lobby's campaign chat (sofia/lobby.py): MRM's API, and the secret Sofia shows it to collect the
+    # writer's own MRM token; set by `sofia lobby`. Uses the same Upstash Redis as the panel (relay_url/token).
+    "lobby_api": "https://api.beepath.io",
+    "lobby_secret": None,
+    "lobby_timeout_minutes": 30,
 }
 
 

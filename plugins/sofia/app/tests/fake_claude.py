@@ -5,6 +5,17 @@ args = sys.argv[1:]
 with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
     f.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
 prompt = args[args.index("-p") + 1]
+if "--mcp-config" in args:   # the Lobby's campaign chat (sofia/lobby.py): say whose token the session got
+    mcp = json.load(open(args[args.index("--mcp-config") + 1]))
+    auth = mcp["mcpServers"]["mrm"]["headers"]["Authorization"]
+    with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
+        f.write(json.dumps({"lobby_mcp": mcp}) + "\n")
+    if "FAILS" in prompt:
+        print(json.dumps({"type": "result", "is_error": True, "result": "MRM refused: not_permitted"}))
+        sys.exit(1)
+    print(json.dumps({"type": "result", "is_error": False,
+                      "result": "Lobby answer with %s to: %s" % (auth, prompt.splitlines()[-1])}))
+    sys.exit(0)
 if "add_demo_link" in prompt or "set_status with" in prompt:
     mode = os.environ.get("FAKE_HANDIN", "")
     ok = not mode

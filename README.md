@@ -102,6 +102,27 @@ claude plugin install sofia@sofia-marketplace
 арт-директор, QA, публикатор) работают на моделях из своих описаний в banner-kit. Когда кончается лимит одной
 модели («You've hit your Fable limit»), София сразу предлагает кнопки других — выберите и отправьте `/ready`.
 
+## MRM Lobby v2: campaign chat (staff test)
+
+In MRM's **Lobby v2** (`mrm.sofiapulse.com/lobby-v2`), a Sofia staff member opens a campaign and writes in **Chat with
+Sofia**. Sofia, on this computer, answers in one Claude Code session per campaign and person (`sofia/lobby.py`).
+
+- **She acts in MRM as the person writing.** For each message she collects that person's 1-hour MRM token from MRM
+  (`POST /api/sofia/lobby-grant`, with the shared secret) and gives it to the session in its own MCP config
+  (`mrm` server, deleted after the run). This computer's MRM connector (`mrm_server`) is switched off in those
+  sessions, so MRM checks every call against that person's own permissions. The token never passes through Redis.
+- **No shell or file writing** in these sessions (Bash, Write, Edit, NotebookEdit are off): the messages come from the web.
+- Uses the same Upstash Redis as the Vercel panel (keys `sofia:lobby:*`), and works with Telegram or the web panel.
+
+Turn it on (once): connect the Redis (`sofia relay <.env file>`), put MRM's `SOFIA_LOBBY_SECRET` in a file, then
+
+```
+~/.sofia/app/bin/sofia lobby <file with the secret> [https://api.beepath.io]
+~/.sofia/app/bin/sofia restart
+```
+
+then delete the file. `sofia lobby off` turns it off. Settings: `lobby_api`, `lobby_timeout_minutes` (30).
+
 ## Ограничения
 
 - **Один компьютер.** Журнал взятых тикетов локальный, а бот отдаёт сообщения одному
