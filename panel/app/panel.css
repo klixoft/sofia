@@ -133,16 +133,22 @@ h1,h2,h3,p{margin:0}
 .shead span{margin-left:auto;color:var(--muted);font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .view{position:relative;flex:1;min-height:0}
 .pic{position:absolute;inset:16px 60px;display:flex;align-items:center;justify-content:center}
-.pic img{max-width:100%;max-height:100%;border-radius:4px;box-shadow:0 10px 40px rgb(20 10 50/.18)}
+.pic .hold{position:relative;overflow:hidden;border-radius:4px;box-shadow:0 10px 40px rgb(20 10 50/.18);background:#fff}
+.pic iframe{display:block;border:0;transform-origin:0 0}
+.shead em{font-style:normal;color:var(--muted);font-size:12px}
 .view .nav{position:absolute;top:50%;translate:0 -50%;left:12px;width:36px;height:36px;padding:0;border-radius:50%}
 .view .nav.next{left:auto;right:12px}
 .view .nav.prev svg{rotate:180deg}
 .thumbs{display:flex;gap:8px;padding:10px 20px 14px;overflow-x:auto;border-top:1px solid var(--line);scrollbar-width:thin}
-.thumbs button{flex:0 0 auto;height:62px;min-width:44px;max-width:150px;padding:3px;border-radius:8px;border:1.5px solid transparent;background:color-mix(in srgb,var(--card) 60%,transparent);cursor:pointer;opacity:.6;transition:opacity .15s,border-color .15s}
-.thumbs button:hover{opacity:1}
-.thumbs button.on{opacity:1;border-color:var(--accent)}
+.thumbs button{flex:0 0 auto;width:96px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;padding:8px 6px 6px;border-radius:10px;border:1.5px solid transparent;background:color-mix(in srgb,var(--card) 60%,transparent);color:var(--muted);font:inherit;cursor:pointer;transition:color .15s,border-color .15s,background .15s}
+.thumbs button i{display:block;border-radius:2px;background:color-mix(in srgb,var(--accent) 35%,transparent);margin-bottom:auto;margin-top:auto}
+.thumbs button span{font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums}
+.thumbs button small{font-size:10.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thumbs button{height:86px}
+.thumbs button:hover{color:var(--ink)}
+.thumbs button.on{color:var(--ink);border-color:var(--accent);background:var(--card)}
+.thumbs button.on i{background:var(--accent)}
 .thumbs button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.thumbs img{display:block;height:100%;max-width:140px;object-fit:contain;border-radius:4px}
 .dhead{padding:14px 18px 14px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
 .dtop{display:flex;align-items:center;gap:10px}
 .dtop .tags{flex:1}
@@ -230,6 +236,6 @@ body>.orb,.app>.orb{display:none}
   .shead{padding:10px 14px 0;min-height:0}
   .pic{inset:8px 48px}
   .view .nav{left:6px} .view .nav.next{right:6px}
-  .thumbs{padding:6px 14px 8px} .thumbs button{height:40px}
+  .thumbs{padding:6px 14px 8px} .thumbs button{height:64px;width:78px} .thumbs button small{display:none}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

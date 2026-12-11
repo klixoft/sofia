@@ -107,6 +107,8 @@ export function start(me: Me): () => void {
     el.placeholder = text;
   }
   window.addEventListener("resize", fitPlaceholder);
+  const onResize = () => fit();
+  window.addEventListener("resize", onResize);
   const esc = (s: any) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as any)[c]);
   const linkify = (s: any) => esc(s).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)\]]/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
   const plain = (s: any) => String(s ?? "").replace(/^[^\p{L}\p{N}]+/u, "");   // Sofia's button texts start with an emoji
@@ -261,38 +263,64 @@ export function start(me: Me): () => void {
     </article>`;
   }
 
-  // The banners that were built, left of the chat: one at a time, arrows, thumbnails. Sofia sends one screenshot per unit.
+  // The banners of the ticket's Flow campaign, left of the chat: one live banner at a time, arrows, thumbnails.
+  // /api/banners reads Flow's own list of the campaign's units; each is shown from the address Flow serves it at.
+  const banners: Record<string, { at: number; list: any[] | null }> = {};
   const shotAt: Record<string, number> = {};
   let stageKey = "", stageOf: any = null;
+  const SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms";
+  const listOf = (t: any) => (t?.link && banners[t.link]?.list) || [];
+  function ask(t: any) {
+    const link = t.link, had = banners[link];
+    if (!link || (had && Date.now() - had.at < 30000)) return;
+    banners[link] = { at: Date.now(), list: had ? had.list : null };
+    api("/api/banners?link=" + encodeURIComponent(link)).then((r: any) => {
+      banners[link] = { at: Date.now(), list: r.banners || [] };
+      if (stageOf && stageOf.link === link && sel === stageOf.id) stage(stageOf);
+    }).catch(() => {});
+  }
+  function fit() {
+    const st = $("#stage"), box = st.querySelector(".pic"), fr = st.querySelector(".pic iframe") as HTMLElement | null;
+    if (!box || !fr) return;
+    const w = +fr.dataset.w!, h = +fr.dataset.h!;
+    const k = Math.min(1, box.clientWidth / w, box.clientHeight / h) || 1;
+    const hold = fr.parentElement as HTMLElement;
+    hold.style.width = w * k + "px"; hold.style.height = h * k + "px"; fr.style.transform = `scale(${k})`;
+    st.querySelector(".shead em").textContent = k < 0.995 ? Math.round(k * 100) + "%" : "";
+  }
   function showShot(i: number) {
-    const t = stageOf, shots = t?.shots || [];
-    if (!shots.length) return;
-    i = (i + shots.length) % shots.length; shotAt[t.id] = i;
-    const sh = shots[i], st = $("#stage"), img = st.querySelector(".pic img");
-    if (img.getAttribute("src") !== sh.url) { img.src = sh.url; img.alt = sh.name; }
-    img.style.maxWidth = sh.w ? `min(100%, ${sh.w}px)` : "100%";
-    st.querySelector(".shead b").textContent = sh.name;
-    st.querySelector(".shead span").textContent = (sh.w && sh.h ? `${sh.w}×${sh.h} · ` : "") + `${i + 1} of ${shots.length}`;
-    st.querySelectorAll(".thumbs button").forEach((b: any, n: number) => {
-      b.classList.toggle("on", n === i); b.setAttribute("aria-current", n === i ? "true" : "false");
-      if (n === i) b.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const t = stageOf, list = listOf(t);
+    if (!list.length) return;
+    i = (i + list.length) % list.length; shotAt[t.id] = i;
+    const b = list[i], st = $("#stage"), box = st.querySelector(".pic");
+    if (box.dataset.url !== b.url) {   // a new banner only: the 3 s refresh must not reload a playing one
+      box.dataset.url = b.url;
+      box.innerHTML = `<div class="hold"><iframe src="${esc(b.url)}" width="${b.w}" height="${b.h}" data-w="${b.w}" data-h="${b.h}" sandbox="${SANDBOX}" allow="autoplay; fullscreen" title="${esc(b.name)}" scrolling="no"></iframe></div>`;
+    }
+    st.querySelector(".shead b").textContent = b.name;
+    st.querySelector(".shead span").textContent = `${b.channel ? b.channel + " · " : ""}${b.w}×${b.h} · ${i + 1} of ${list.length}`;
+    st.querySelectorAll(".thumbs button").forEach((el: any, n: number) => {
+      el.classList.toggle("on", n === i); el.setAttribute("aria-current", n === i ? "true" : "false");
+      if (n === i) el.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
+    fit();
   }
   function stage(t: any) {
-    const shots = t.shots || [], st = $("#stage");
-    $("#drawer").classList.toggle("wide", shots.length > 0); st.hidden = !shots.length; stageOf = t;
-    if (!shots.length) { stageKey = ""; return; }
-    const key = t.id + "|" + shots.map((x: any) => x.url).join("|");
-    if (key !== stageKey) {
-      stageKey = key;
-      const many = shots.length > 1;
-      st.innerHTML = `<header class="shead"><b></b><span></span></header>
-        <div class="view">${many ? `<button class="btn icon nav prev" aria-label="Previous banner">${ARROW}</button>` : ""}<div class="pic"><img alt=""></div>${many ? `<button class="btn icon nav next" aria-label="Next banner">${ARROW}</button>` : ""}</div>
-        ${many ? `<div class="thumbs">${shots.map((x: any, n: number) => `<button data-shot="${n}" title="${esc(x.name)}" aria-label="${esc(x.name)}"><img src="${esc(x.url)}" alt="" loading="lazy"></button>`).join("")}</div>` : ""}`;
-      st.querySelectorAll("[data-shot]").forEach((b: any) => b.onclick = () => showShot(+b.dataset.shot));
-      if (many) { st.querySelector(".prev").onclick = () => showShot(shotAt[t.id] - 1); st.querySelector(".next").onclick = () => showShot(shotAt[t.id] + 1); }
-      showShot(Math.min(shotAt[t.id] || 0, shots.length - 1));
-    }
+    stageOf = t; ask(t);
+    const list = listOf(t), st = $("#stage");
+    $("#drawer").classList.toggle("wide", list.length > 0); st.hidden = !list.length;
+    if (!list.length) { if (stageKey) { stageKey = ""; st.innerHTML = ""; } return; }
+    const key = t.id + "|" + list.map((x: any) => x.url).join("|");
+    if (key === stageKey) return;
+    stageKey = key;
+    const many = list.length > 1;
+    const tile = (x: any, n: number) => { const k = Math.min(64 / x.w, 40 / x.h); return `<button data-shot="${n}" title="${esc(x.name)}" aria-label="${esc(x.name)}"><i style="width:${Math.max(8, Math.round(x.w * k))}px;height:${Math.max(6, Math.round(x.h * k))}px"></i><span>${x.w}×${x.h}</span><small>${esc(x.name.replace(/^\s*\d+\s*[x×]\s*\d+\s*/i, "") || x.channel)}</small></button>`; };
+    st.innerHTML = `<header class="shead"><b></b><em></em><span></span></header>
+      <div class="view">${many ? `<button class="btn icon nav prev" aria-label="Previous banner">${ARROW}</button>` : ""}<div class="pic"></div>${many ? `<button class="btn icon nav next" aria-label="Next banner">${ARROW}</button>` : ""}</div>
+      ${many ? `<div class="thumbs">${list.map(tile).join("")}</div>` : ""}`;
+    st.querySelectorAll("[data-shot]").forEach((el: any) => el.onclick = () => showShot(+el.dataset.shot));
+    if (many) { st.querySelector(".prev").onclick = () => showShot(shotAt[t.id] - 1); st.querySelector(".next").onclick = () => showShot(shotAt[t.id] + 1); }
+    showShot(Math.min(shotAt[t.id] || 0, list.length - 1));
   }
 
   function drawer(t: any, feed: any[]) {
@@ -323,6 +351,7 @@ export function start(me: Me): () => void {
   }
   function closeDrawer() {
     const d = $("#drawer"); d.classList.remove("open"); d.setAttribute("aria-hidden", "true"); $("#scrim").classList.remove("open");
+    stageOf = null; stageKey = ""; $("#stage").innerHTML = "";   // a playing banner stops with the window
   }
   const message = (m: any) => `<div class="msg ${m.from === "user" ? "user" : ""}">${m.by ? `<b class="by">${esc(m.by)}</b>` : ""}${linkify(m.text)}${
     m.buttons && m.buttons.length ? `<div class="mbtns">${m.buttons.flat().map((b: any) => `<button class="btn small" data-mid="${m.id}" data-data="${esc(b.callback_data)}">${esc(plain(b.text))}</button>`).join("")}</div>` : ""
@@ -466,7 +495,7 @@ export function start(me: Me): () => void {
     if (modelsOpen && !e.target.closest("#modelmenu")) toggleModels(false);
   };
   const onKey = (e: KeyboardEvent) => {
-    if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && sel && !req && stageOf?.id === sel && stageOf.shots?.length > 1 && !(e.target as any)?.closest?.("textarea,input,select")) {
+    if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && sel && !req && stageOf?.id === sel && listOf(stageOf).length > 1 && !(e.target as any)?.closest?.("textarea,input,select")) {
       e.preventDefault(); showShot(shotAt[sel] + (e.key === "ArrowLeft" ? -1 : 1)); return;
     }
     if (e.key !== "Escape") return;
@@ -518,7 +547,7 @@ export function start(me: Me): () => void {
   load();
   const timer = setInterval(load, 3000);
   return () => {
-    clearInterval(timer); stopOrb(); window.removeEventListener("resize", fitPlaceholder);
+    clearInterval(timer); stopOrb(); window.removeEventListener("resize", fitPlaceholder); window.removeEventListener("resize", onResize);
     document.removeEventListener("click", onDocClick); document.removeEventListener("keydown", onKey);
   };
 }

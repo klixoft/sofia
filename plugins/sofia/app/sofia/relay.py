@@ -23,7 +23,7 @@ import traceback
 import urllib.request
 from urllib.parse import urlparse
 
-from . import config, shots
+from . import config
 
 FAST, SLOW = 2, 10           # seconds between syncs: someone has the panel open / nobody does
 VIEWER_SECONDS = 90
@@ -180,7 +180,6 @@ def start(chan, cfg):
     if not configured(cfg):
         return None
     relay = Relay(chan, cfg)
-    shots.start(relay.redis, cfg)   # the built banners' pictures, for the panel's preview
     threading.Thread(target=relay.run, name="sofia-relay", daemon=True).start()
     return relay
 
