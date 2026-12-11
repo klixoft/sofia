@@ -13,5 +13,7 @@ export const KEYS = {
   seen: "sofia:seen",
   actions: "sofia:actions",
   viewer: "sofia:viewer",
+  panel: "sofia:panel",   // this site's address, so Sofia knows where to send the banner pictures
+  upkey: "sofia:upkey",   // the key Sofia sends them with
   answer: (id: string) => `sofia:ans:${id}`,
 };

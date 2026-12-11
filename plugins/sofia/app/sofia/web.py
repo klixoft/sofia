@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import config
+from . import config, shots
 from .daemon import MODELS, RESTARTABLE, Sofia, claude_default_model
 
 USER_ID = 1            # the panel's only user
@@ -227,7 +227,8 @@ def ticket_card(t, cfg, state, now):
         "id": t["id"], "title": t["title"], "state": t["state"], "label": label, "group": group,
         "kind": kind, "brief": brief[0], "brief_label": brief[1], "rework": bool(t.get("in_rework")),
         "board": board.get("label") or "", "priority": t.get("priority") or "", "due": t.get("due_date") or "",
-        "link": t.get("link") or "", "showcase": t.get("showcase") or "", "thread": t.get("thread_id"),
+        "link": t.get("link") or "", "showcase": t.get("showcase") or "",
+        "shots": shots.BY_TICKET.get(t["id"]) or [], "thread": t.get("thread_id"),
         "minutes": int((now - started) / 60) if t["state"] == "running" and started else None,
         "quiet": int((now - (t.get("last_activity") or started)) / 60) if t["state"] == "running" and started else None,
         "progress": t.get("progress_text") or "", "listed": t.get("listed", True),

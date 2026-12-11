@@ -73,6 +73,7 @@ function orb(canvas: HTMLCanvasElement): () => void {
 }
 
 const FIND = `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.2 13.2 17 17"/></svg>`;
+const ARROW = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 4.5 5.5 5.5L8 15.5"/></svg>`;
 const CLOSE = `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>`;
 
 type Column = { key: string; title: string; groups: string[]; empty: string };
@@ -260,8 +261,43 @@ export function start(me: Me): () => void {
     </article>`;
   }
 
+  // The banners that were built, left of the chat: one at a time, arrows, thumbnails. Sofia sends one screenshot per unit.
+  const shotAt: Record<string, number> = {};
+  let stageKey = "", stageOf: any = null;
+  function showShot(i: number) {
+    const t = stageOf, shots = t?.shots || [];
+    if (!shots.length) return;
+    i = (i + shots.length) % shots.length; shotAt[t.id] = i;
+    const sh = shots[i], st = $("#stage"), img = st.querySelector(".pic img");
+    if (img.getAttribute("src") !== sh.url) { img.src = sh.url; img.alt = sh.name; }
+    img.style.maxWidth = sh.w ? `min(100%, ${sh.w}px)` : "100%";
+    st.querySelector(".shead b").textContent = sh.name;
+    st.querySelector(".shead span").textContent = (sh.w && sh.h ? `${sh.w}×${sh.h} · ` : "") + `${i + 1} of ${shots.length}`;
+    st.querySelectorAll(".thumbs button").forEach((b: any, n: number) => {
+      b.classList.toggle("on", n === i); b.setAttribute("aria-current", n === i ? "true" : "false");
+      if (n === i) b.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+  }
+  function stage(t: any) {
+    const shots = t.shots || [], st = $("#stage");
+    $("#drawer").classList.toggle("wide", shots.length > 0); st.hidden = !shots.length; stageOf = t;
+    if (!shots.length) { stageKey = ""; return; }
+    const key = t.id + "|" + shots.map((x: any) => x.url).join("|");
+    if (key !== stageKey) {
+      stageKey = key;
+      const many = shots.length > 1;
+      st.innerHTML = `<header class="shead"><b></b><span></span></header>
+        <div class="view">${many ? `<button class="btn icon nav prev" aria-label="Previous banner">${ARROW}</button>` : ""}<div class="pic"><img alt=""></div>${many ? `<button class="btn icon nav next" aria-label="Next banner">${ARROW}</button>` : ""}</div>
+        ${many ? `<div class="thumbs">${shots.map((x: any, n: number) => `<button data-shot="${n}" title="${esc(x.name)}" aria-label="${esc(x.name)}"><img src="${esc(x.url)}" alt="" loading="lazy"></button>`).join("")}</div>` : ""}`;
+      st.querySelectorAll("[data-shot]").forEach((b: any) => b.onclick = () => showShot(+b.dataset.shot));
+      if (many) { st.querySelector(".prev").onclick = () => showShot(shotAt[t.id] - 1); st.querySelector(".next").onclick = () => showShot(shotAt[t.id] + 1); }
+      showShot(Math.min(shotAt[t.id] || 0, shots.length - 1));
+    }
+  }
+
   function drawer(t: any, feed: any[]) {
     const d = $("#drawer");
+    stage(t);
     d.classList.add("open"); d.setAttribute("aria-hidden", "false"); $("#scrim").classList.add("open");
     d.dataset.tone = tone(t);
     $("#dtitle").textContent = t.title;
@@ -430,6 +466,9 @@ export function start(me: Me): () => void {
     if (modelsOpen && !e.target.closest("#modelmenu")) toggleModels(false);
   };
   const onKey = (e: KeyboardEvent) => {
+    if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && sel && !req && stageOf?.id === sel && stageOf.shots?.length > 1 && !(e.target as any)?.closest?.("textarea,input,select")) {
+      e.preventDefault(); showShot(shotAt[sel] + (e.key === "ArrowLeft" ? -1 : 1)); return;
+    }
     if (e.key !== "Escape") return;
     if (modelsOpen) { toggleModels(false); $("#model").focus(); } else if (noticesOpen) toggleNotices(false); else if (req) closeRequest(); else if (sel) select(null);
   };

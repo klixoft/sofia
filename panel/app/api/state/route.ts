@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
   if (typeof who !== "string") return who;
   const ticket = req.nextUrl.searchParams.get("ticket");
   const [rawState, rawMessages, rawSeen] = await redis.mget<unknown[]>(KEYS.state, KEYS.messages, KEYS.seen);
-  await redis.set(KEYS.viewer, String(Date.now() / 1000), { ex: 120 });
+  await Promise.all([redis.set(KEYS.viewer, String(Date.now() / 1000), { ex: 120 }), redis.set(KEYS.panel, req.nextUrl.origin)]);
   const now = Date.now() / 1000;
   const state = parse<State>(rawState);
   const seen = Number(rawSeen) || 0;

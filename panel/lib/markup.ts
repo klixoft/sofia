@@ -35,6 +35,8 @@ export const MARKUP = `<div class="app">
 </div>
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" aria-hidden="true" aria-label="Project chat">
+  <section class="stage" id="stage" aria-label="Banners" hidden></section>
+  <div class="chat">
   <div class="dhead">
     <div class="dtop"><div class="tags" id="dtags"></div><span class="links" id="dlink"></span><button class="btn icon quiet" id="close" aria-label="Close the chat">${CLOSE}</button></div>
     <h2 id="dtitle"></h2>
@@ -48,6 +50,7 @@ export const MARKUP = `<div class="app">
     <input type="file" id="fileinput" hidden>
     <textarea id="text" rows="1" placeholder="Revisions or an answer…"></textarea>
     <button class="btn primary" id="send">Send</button>
+  </div>
   </div>
 </aside>
 <aside class="modal" id="reqdrawer" role="dialog" aria-modal="true" aria-hidden="true" aria-label="New request">
