@@ -60,9 +60,33 @@ h1,h2,h3,p{margin:0}
 .banner:last-child{margin-bottom:0}
 .banner.warn{background:var(--warn-soft)} .banner.bad{background:var(--bad-soft)}
 
+/* Ask Sofia: the field between the header and the board. At home it takes the page and the board waits low
+   under "My campaigns"; that button raises the board to the top and folds the field away. */
+.ask{flex:0 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;margin-top:-14px;opacity:0;visibility:hidden;transition:flex-grow .42s cubic-bezier(.2,.8,.2,1),opacity .2s,visibility 0s .42s}
+.app.home .ask{flex-grow:1;margin-top:0;opacity:1;visibility:visible;transition:flex-grow .42s cubic-bezier(.2,.8,.2,1),opacity .3s .1s}
+.askbox{flex:none;width:min(780px,100%);background:var(--card);border:1px solid var(--line);border-radius:22px;padding:16px 16px 12px 20px;display:flex;flex-direction:column;gap:8px;box-shadow:0 18px 50px -24px rgba(40,24,90,.4);transition:border-color .15s,box-shadow .15s}
+.askbox:focus-within{border-color:var(--accent);box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 16%,transparent),0 18px 50px -24px rgba(40,24,90,.4)}
+.askbox textarea{border:0;outline:0;background:none;resize:none;font-size:17px;line-height:1.45;min-height:52px;max-height:220px;padding:2px 0;color:var(--ink)}
+.askbox textarea::placeholder{color:var(--muted);opacity:.8}
+.askbar{display:flex;align-items:center;gap:8px}
+.askbar .icon{border-radius:50%;color:var(--accent)}
+.askbar .primary{margin-left:auto;border-radius:999px;padding:9px 22px}
+.asktips{flex:none;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.asktips button{border:1px solid var(--line);background:color-mix(in srgb,var(--card) 70%,transparent);border-radius:999px;padding:7px 15px;font-weight:500;transition:border-color .15s,background .15s}
+.asktips button:hover{border-color:var(--accent);background:var(--card)}
+.tocamp{flex:none;align-self:flex-start;border:0;background:none;border-radius:999px;padding:4px 12px 4px 8px;margin:-4px 0 -6px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-weight:600;font-size:13px;transition:color .15s,background .15s}
+.tocamp:hover{color:var(--accent);background:var(--accent-soft)}
+.tocamp svg{rotate:180deg;transition:rotate .3s}
+.app.home .tocamp{align-self:center;margin:0;padding:8px 18px 8px 14px;font-size:14px;color:var(--ink);background:var(--card);border:1px solid var(--line);box-shadow:var(--lift)}
+.app.home .tocamp:hover{border-color:var(--accent);color:var(--accent)}
+.app.home .tocamp svg{rotate:0deg}
+.app.home{padding-bottom:0}
+.app.home .board{flex:0 0 clamp(118px,21dvh,190px)}
+.app.home .col{border-radius:14px 14px 0 0}
+.app.home .cards{overflow:hidden}
+
 /* board */
-.board{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,minmax(250px,1fr));gap:12px;overflow-x:auto;scroll-snap-type:x proximity}
-.col.todo .cards{padding-bottom:118px}
+.board{flex:1 1 0;min-height:0;transition:flex-grow .42s cubic-bezier(.2,.8,.2,1),flex-basis .42s cubic-bezier(.2,.8,.2,1);display:grid;grid-template-columns:repeat(4,minmax(250px,1fr));gap:12px;overflow-x:auto;scroll-snap-type:x proximity}
 .col{position:relative;background:var(--lane);border-radius:14px;display:flex;flex-direction:column;min-height:0;scroll-snap-align:start}
 .col>header{display:flex;align-items:center;gap:8px;padding:13px 14px 9px}
 .col h2{font-size:14px;font-weight:650;letter-spacing:-.005em}
@@ -174,14 +198,7 @@ h1,h2,h3,p{margin:0}
 .compose textarea:focus{outline:2px solid color-mix(in srgb,var(--accent) 40%,transparent);border-color:var(--accent)}
 .compose .btn{height:38px}
 
-/* new request: the floating orb at the bottom, and its popup */
-.orb{position:absolute;left:50%;bottom:6px;width:112px;height:112px;margin-left:-56px;padding:0;border:0;background:none;border-radius:50%;color:#fff;display:grid;place-items:center;z-index:1;animation:hover 5s ease-in-out infinite;transition:opacity .2s,scale .2s}
-.orb canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.orb svg{position:relative}
-.orb:hover{scale:1.08} .orb:active{scale:.96}
-.orb:focus-visible{outline-offset:-14px}
-body>.orb,.app>.orb{display:none}
-@keyframes hover{50%{translate:0 -7px}}
+/* new request: its popup */
 .modal{position:fixed;left:50%;top:50%;width:min(580px,calc(100vw - 24px));max-height:min(820px,calc(100dvh - 32px));background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--deep);display:flex;flex-direction:column;overflow:hidden;z-index:5;translate:-50% -46%;scale:.97;opacity:0;visibility:hidden;transition:translate .22s cubic-bezier(.2,.8,.2,1),scale .22s,opacity .18s,visibility 0s .22s}
 .modal.open{translate:-50% -50%;scale:1;opacity:1;visibility:visible;transition:translate .22s cubic-bezier(.2,.8,.2,1),scale .22s,opacity .18s}
 #reqform{display:flex;flex-direction:column;min-height:0;flex:1}

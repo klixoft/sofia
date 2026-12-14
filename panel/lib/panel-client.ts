@@ -1,76 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// The web panel's script: a board of project cards in four columns, and a drawer with one project's chat that
+// The web panel's script: the "Ask Sofia" field on top (it starts a new request), under it a board of project
+// cards in four columns that "My campaigns" raises to the top, and a drawer with one project's chat that
 // opens when a card is clicked. There is no general channel: what Sofia says about no one ticket is under the bell.
 // Files go to Vercel Blob first; the banners say when Sofia's computer is offline; a team member's messages show
 // who wrote them; the signed-in address is in the header.
 import { upload } from "@vercel/blob/client";
-
-/** The floating "new request" orb, after React Bits' Crystalized Ball: a dark glass ball, a thin calm
- *  violet ring, and fine glowing dust that lies in the bottom of the ball and swirls with the cursor
- *  (canvas 2D, no library). Still when the tab is hidden or motion is reduced. */
-function orb(canvas: HTMLCanvasElement): () => void {
-  const g = canvas.getContext("2d");
-  if (!g) return () => {};
-  const size = canvas.width, c = size / 2, R = size * 0.34, px = size / 112;   // px: one CSS pixel
-  let seed = 11;
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  // dust: points inside the ball, far denser toward the bottom, each on its own circle around the vertical axis
-  const dust = Array.from({ length: 1500 }, () => {
-    const y = 1 - 1.9 * Math.pow(rnd(), 2.3);                 // 1 = bottom … -0.9 = near the top
-    const reach = Math.sqrt(Math.max(0, 1 - y * y));
-    return { y, r: reach * Math.sqrt(rnd()), a: rnd() * 6.283, v: 0.25 + rnd() * 0.6, tw: rnd() * 6.283, big: rnd() > 0.93, hot: rnd() > 0.75 };
-  });
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let frame = 0, last = 0, turn = 0, spin = 0, lean = 0, leanTo = 0, mx = 0, boost = 1;
-
-  function rim(width: number, color: string) {
-    g!.beginPath(); g!.arc(c, c, R, 0, 6.283); g!.lineWidth = width * px; g!.strokeStyle = color; g!.stroke();
-  }
-
-  function draw(ms: number) {
-    const t = ms / 1000, dt = Math.min(0.05, last ? t - last : 0.016); last = t;
-    spin *= Math.pow(0.12, dt); turn += dt * (0.35 * boost + spin); lean += (leanTo - lean) * Math.min(1, dt * 4);
-
-    g!.clearRect(0, 0, size, size);
-    g!.shadowBlur = 0;
-    const glass = g!.createRadialGradient(c, c + R * 0.55, R * 0.1, c, c, R);       // black glass, a faint glow from the dust below
-    glass.addColorStop(0, "#241a45"); glass.addColorStop(0.55, "#110c22"); glass.addColorStop(1, "#0a0714");
-    g!.fillStyle = glass; g!.beginPath(); g!.arc(c, c, R, 0, 6.283); g!.fill();
-
-    g!.save(); g!.beginPath(); g!.arc(c, c, R - px, 0, 6.283); g!.clip();
-    for (const p of dust) {
-      const a = p.a + turn * p.v, depth = Math.sin(a);                              // depth: -1 far … 1 near
-      const x = Math.cos(a) * p.r + lean * (0.25 + 0.2 * depth) * (0.4 + 0.6 * Math.max(0, p.y));
-      if (x * x + p.y * p.y > 0.96) continue;
-      const glow = (0.45 + 0.35 * depth) * (0.6 + 0.4 * Math.sin(t * 2.4 + p.tw));
-      g!.globalAlpha = Math.max(0.08, Math.min(1, glow + (p.big ? 0.3 : 0)));
-      g!.fillStyle = p.big ? "#ffffff" : p.hot ? "#cdb8ff" : "#8f63f4";
-      const s = (p.big ? 1.25 : 0.7) * px * (0.8 + 0.25 * depth);
-      g!.fillRect(c + x * R - s / 2, c + p.y * R * 0.97 - s / 2, s, s);
-    }
-    g!.restore(); g!.globalAlpha = 1;
-
-    rim(2.6, "rgba(130,77,241,.35)");                                               // a calm ring in the brand violet
-    rim(1.2, "#a882f5");
-    g!.shadowBlur = 0;
-    if (!still && !document.hidden) frame = requestAnimationFrame(draw);
-  }
-
-  const wake = () => { if (!still && !document.hidden) { cancelAnimationFrame(frame); last = 0; frame = requestAnimationFrame(draw); } };
-  // the dust follows the cursor: moving it sideways stirs the ball, and the dust leans to the cursor's side
-  const move = (e: PointerEvent) => {
-    const box = canvas.getBoundingClientRect(), dx = e.clientX - mx; mx = e.clientX;
-    const near = Math.max(0, 1 - Math.hypot(e.clientX - (box.left + box.width / 2), e.clientY - (box.top + box.height / 2)) / 420);
-    spin = Math.max(-7, Math.min(7, spin + dx * 0.035 * near));
-    leanTo = Math.max(-1, Math.min(1, (e.clientX - (box.left + box.width / 2)) / 260)) * near;
-  };
-  const host = canvas.parentElement!;
-  host.onmouseenter = () => { boost = 2.4; }; host.onmouseleave = () => { boost = 1; };
-  document.addEventListener("visibilitychange", wake);
-  document.addEventListener("pointermove", move, { passive: true });
-  draw(0); wake();
-  return () => { cancelAnimationFrame(frame); document.removeEventListener("visibilitychange", wake); document.removeEventListener("pointermove", move); };
-}
 
 const FIND = `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.2 13.2 17 17"/></svg>`;
 const ARROW = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 4.5 5.5 5.5L8 15.5"/></svg>`;
@@ -85,6 +19,7 @@ const COLUMNS: Column[] = [
 ];
 const SEEN_KEY = "sofia:notices-seen";
 const DRAFTS_KEY = "sofia:request-drafts";
+const VIEW_KEY = "sofia:view";
 
 type Me = { email: string; name: string; image: string };
 
@@ -440,9 +375,7 @@ export function start(me: Me): () => void {
       lastBoard = html;
       const board = $("#board"), tops = [...board.querySelectorAll(".cards")].map((el: any) => el.scrollTop);
       const typing = (document.activeElement as any)?.closest?.(".find")?.dataset.col, caret = (document.activeElement as any)?.selectionStart;
-      const ball = $("#orb"); ball.remove();   // it lives at the bottom of To do: taken out while the board is redrawn
       board.innerHTML = html;
-      board.querySelector(".col.todo").append(ball);
       board.querySelectorAll(".find").forEach((box: any) => {
         const key = box.dataset.col, input = box.querySelector("input");
         input.value = finding[key] ?? "";
@@ -483,8 +416,38 @@ export function start(me: Me): () => void {
   $("#close").onclick = () => select(null);
   $("#scrim").onclick = () => { if (req) closeRequest(); else select(null); };
   $("#reqclose").onclick = closeRequest;
-  $("#orb").onclick = () => openRequest(null);
-  const stopOrb = orb($("#orb canvas"));
+  // ---------- the page's two states: the "Ask Sofia" field with the board low under it, or the board on top ----------
+  let home = !sel && sessionStorage.getItem(VIEW_KEY) !== "board";
+  function view(toHome: boolean, focus = true) {
+    home = toHome; sessionStorage.setItem(VIEW_KEY, home ? "home" : "board");
+    $(".app").classList.toggle("home", home);
+    $("#tocamp span").textContent = home ? "My campaigns" : "Ask Sofia";
+    $("#tocamp").title = home ? "Raise the board to the top" : "Back to the Ask Sofia field";
+    if (home && focus) setTimeout(() => $("#asktext").focus({ preventScroll: true }), 320);
+  }
+  view(home, false);
+  $("#tocamp").onclick = () => view(!home);
+  $("#tipcampaigns").onclick = () => view(false);
+  $("#tiprequest").onclick = () => openRequest(null);
+  // What is written here opens the new-request form with it as the brief (and its files): MRM takes no request yet.
+  let askFiles: string[] = [];
+  const at = $("#asktext");
+  function askList() {
+    $("#askfilelist").innerHTML = askFiles.map((n, i) => `<li>${esc(n)}<button type="button" class="btn icon quiet" data-unask="${i}" aria-label="Remove ${esc(n)}">×</button></li>`).join("");
+    $("#askfilelist").querySelectorAll("[data-unask]").forEach((el: any) => el.onclick = () => { askFiles.splice(+el.dataset.unask, 1); askList(); });
+  }
+  at.oninput = () => { at.style.height = "auto"; at.style.height = Math.min(at.scrollHeight, 220) + "px"; };
+  at.onkeydown = (e: any) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#askform").requestSubmit(); } };
+  $("#askattach").onclick = () => $("#askfiles").click();
+  $("#askfiles").onchange = (e: any) => { askFiles.push(...[...e.target.files].map((f: File) => f.name)); e.target.value = ""; askList(); };
+  $("#askform").onsubmit = (e: Event) => {
+    e.preventDefault();
+    const text = at.value.trim();
+    if (!text && !askFiles.length) { at.focus(); return; }
+    openRequest(null);
+    $("#rbrief").value = text; reqFiles = askFiles; fileList();
+    at.value = ""; at.oninput(); askFiles = []; askList();
+  };
   $("#reqform").onsubmit = submitRequest;
   $("#rattach").onclick = () => $("#rfiles").click();
   $("#rfiles").onchange = (e: any) => { reqFiles.push(...[...e.target.files].map((f: File) => f.name)); e.target.value = ""; fileList(); };
@@ -547,7 +510,7 @@ export function start(me: Me): () => void {
   load();
   const timer = setInterval(load, 3000);
   return () => {
-    clearInterval(timer); stopOrb(); window.removeEventListener("resize", fitPlaceholder); window.removeEventListener("resize", onResize);
+    clearInterval(timer); window.removeEventListener("resize", fitPlaceholder); window.removeEventListener("resize", onResize);
     document.removeEventListener("click", onDocClick); document.removeEventListener("keydown", onKey);
   };
 }
