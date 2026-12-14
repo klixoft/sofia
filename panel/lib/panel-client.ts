@@ -232,6 +232,8 @@ export function start(me: Me): () => void {
       box.dataset.url = b.url;
       box.innerHTML = `<div class="hold"><iframe src="${esc(b.url)}" width="${b.w}" height="${b.h}" data-w="${b.w}" data-h="${b.h}" sandbox="${SANDBOX}" allow="autoplay; fullscreen" title="${esc(b.name)}" scrolling="no"></iframe></div>`;
     }
+    const me = st.querySelector("#manualedit") as HTMLElement | null;
+    if (me) Object.assign(me.dataset, { ticket: t.id, url: b.url, name: b.name, size: b.w + "x" + b.h });
     st.querySelector(".shead b").textContent = b.name;
     st.querySelector(".shead span").textContent = `${b.channel ? b.channel + " · " : ""}${b.w}×${b.h} · ${i + 1} of ${list.length}`;
     st.querySelectorAll(".thumbs button").forEach((el: any, n: number) => {
@@ -278,11 +280,17 @@ export function start(me: Me): () => void {
     const tile = (x: any, n: number) => { const k = Math.min(64 / x.w, 40 / x.h); return `<button data-shot="${n}" title="${esc(x.name)}" aria-label="${esc(x.name)}"><i style="width:${Math.max(8, Math.round(x.w * k))}px;height:${Math.max(6, Math.round(x.h * k))}px"></i><span>${x.w}×${x.h}</span><small>${esc(x.name.replace(/^\s*\d+\s*[x×]\s*\d+\s*/i, "") || x.channel)}</small></button>`; };
     st.innerHTML = `<header class="shead"><b></b><em></em><span></span></header>
       <div class="view">${many ? `<button class="btn icon nav prev" aria-label="Previous banner">${ARROW}</button>` : ""}<div class="pic"></div>${many ? `<button class="btn icon nav next" aria-label="Next banner">${ARROW}</button>` : ""}</div>
-      <form class="note" id="noteform"><textarea id="notetext" rows="1" placeholder="Comment on this banner: what to change…" aria-label="Comment on this banner"></textarea><button class="btn">Add comment</button></form>
+      <form class="note" id="noteform"><textarea id="notetext" rows="1" placeholder="Comment on this banner: what to change…" aria-label="Comment on this banner"></textarea><button class="btn">Add comment</button><button type="button" class="btn" id="manualedit" title="Edit this banner by hand">Manual Edit</button></form>
       ${many ? `<div class="thumbs">${list.map(tile).join("")}</div>` : ""}`;
     const nt = st.querySelector("#notetext") as any;
     nt.oninput = () => { nt.style.height = "auto"; nt.style.height = Math.min(nt.scrollHeight, 120) + "px"; };
     nt.onkeydown = (e: any) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); st.querySelector("#noteform").requestSubmit(); } };
+    // "Manual Edit" is the developer's hook: the panel itself does nothing with it. It carries the ticket and the
+    // banner in view (data-ticket, data-url, data-name, data-size) and fires "sofia:manual-edit" with the same.
+    st.querySelector("#manualedit").onclick = (e: any) => {
+      const b = listOf(t)[shotAt[t.id] || 0];
+      if (b) e.currentTarget.dispatchEvent(new CustomEvent("sofia:manual-edit", { bubbles: true, detail: { ticket: t.id, link: t.link, banner: b } }));
+    };
     st.querySelector("#noteform").onsubmit = (e: Event) => {
       e.preventDefault();
       const text = nt.value.trim(), b = listOf(t)[shotAt[t.id] || 0];
