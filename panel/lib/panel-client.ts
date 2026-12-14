@@ -436,35 +436,41 @@ export function start(me: Me): () => void {
   });
   $("#tipcampaigns").onclick = () => view(false);
   $("#tiprequest").onclick = () => openRequest(null);
-  // The same by scrolling: down on the Ask Sofia page raises the board; up on the board, with the column under
-  // the pointer already at its top when the gesture began, brings the field back. One switch per gesture.
-  let gestureAt = 0, gestureOk = false, pulled = 0, switchedAt = 0, touchY: number | null = null;
+  // The same by scrolling, anywhere on the page (the menu and the margins too): down on the Ask Sofia page raises
+  // the board; up on the board brings the field back. A column that is scrolling itself never switches the page:
+  // the stream of wheel events that moved it is spent, and only the next one (after a short pause) switches.
+  let wheelAt = 0, spent = false, pulled = 0, touchY: number | null = null;
   const roomFor = (target: any, down: boolean) => {   // may what is under the pointer still scroll that way itself?
-    const box = target?.closest?.(".cards,textarea,.menu,.poplist") as HTMLElement | null;
-    if (!box || getComputedStyle(box).overflowY === "hidden") return false;
-    return down ? box.scrollTop + box.clientHeight < box.scrollHeight - 1 : box.scrollTop > 0;
+    for (let el = target as HTMLElement | null; el && el !== document.body; el = el.parentElement) {
+      const oy = getComputedStyle(el).overflowY;
+      if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight + 1
+        && (down ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0)) return true;
+    }
+    return false;
   };
-  const outside = (target: any) => sel || req || settings || !target?.closest?.(".app");
-  function pull(dy: number, target: any, fresh: boolean) {
-    const now = Date.now();
-    if (fresh) { gestureOk = !roomFor(target, dy > 0); pulled = 0; }
-    if (!gestureOk || now - switchedAt < 700) return;
+  const outside = (target: any) => sel || req || settings || target?.closest?.(".drawer,.modal,.pop,.menu,.scrim");
+  let wasDown = false;
+  function pull(dy: number, target: any) {
+    if (!dy) return;
+    if ((dy > 0) !== wasDown) { wasDown = dy > 0; spent = false; pulled = 0; }   // turned back: inertia never does
+    if (spent) return;
+    if (roomFor(target, dy > 0)) { spent = true; pulled = 0; return; }
     if ((dy > 0) !== home) { pulled = 0; return; }   // only down from the field, only up from the board
     pulled += Math.abs(dy);
-    if (pulled > 50) { switchedAt = now; gestureOk = false; view(!home, false); }
+    if (pulled > 24) { spent = true; pulled = 0; view(!home, false); }
   }
   const onWheel = (e: WheelEvent) => {
     if (e.ctrlKey || outside(e.target) || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-    const now = Date.now(), fresh = now - gestureAt > 220; gestureAt = now;
-    pull(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY, e.target, fresh);
+    const now = Date.now();
+    if (now - wheelAt > 160) { spent = false; pulled = 0; }   // a new turn of the wheel or a new swipe on the trackpad
+    wheelAt = now;
+    pull(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY, e.target);
   };
-  let touchNew = false;
-  const onTouchStart = (e: TouchEvent) => { touchY = outside(e.target) || e.touches.length > 1 ? null : e.touches[0].clientY; touchNew = true; };
+  const onTouchStart = (e: TouchEvent) => { touchY = outside(e.target) || e.touches.length > 1 ? null : e.touches[0].clientY; spent = false; pulled = 0; };
   const onTouchMove = (e: TouchEvent) => {
     if (touchY === null) return;
     const y = e.touches[0].clientY, dy = touchY - y;
-    if (!dy) return;
-    touchY = y; pull(dy, e.target, touchNew); touchNew = false;
+    touchY = y; pull(dy, e.target);
   };
   document.addEventListener("wheel", onWheel, { passive: true });
   document.addEventListener("touchstart", onTouchStart, { passive: true });
