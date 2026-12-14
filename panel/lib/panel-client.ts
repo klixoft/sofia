@@ -240,6 +240,32 @@ export function start(me: Me): () => void {
     });
     fit();
   }
+  // Comments on single banners: written under a banner, they wait above the message field and go to Sofia
+  // with "Send" as one message that says which banner each comment is for.
+  const notes: Record<string, { url: string; name: string; w: number; h: number; channel: string; text: string }[]> = {};
+  const notesOf = () => (sel && notes[sel]) || [];
+  function noteList() {
+    const mine = notesOf(), box = $("#notebox");
+    box.innerHTML = mine.map((n, i) => { const k = Math.min(34 / n.w, 26 / n.h); return `<li><button type="button" class="pin" data-goto="${i}" title="Show this banner"><i style="width:${Math.max(6, Math.round(n.w * k))}px;height:${Math.max(5, Math.round(n.h * k))}px"></i></button><div><b>${esc(n.name)}</b><span>${esc(n.text)}</span></div><button type="button" class="btn icon quiet" data-unnote="${i}" aria-label="Remove the comment">×</button></li>`; }).join("");
+    box.querySelectorAll("[data-unnote]").forEach((el: any) => el.onclick = () => { mine.splice(+el.dataset.unnote, 1); noteList(); });
+    box.querySelectorAll("[data-goto]").forEach((el: any) => el.onclick = () => { const i = listOf(stageOf).findIndex((x: any) => x.url === mine[+el.dataset.goto].url); if (i >= 0) showShot(i); });
+    box.scrollTop = box.scrollHeight;
+    $("#send").textContent = mine.length ? `Send (${mine.length})` : "Send";
+    document.querySelectorAll<HTMLElement>("#stage .thumbs button").forEach((el, n) => {
+      const b = listOf(stageOf)[n], count = b ? mine.filter((x) => x.url === b.url).length : 0;
+      el.classList.toggle("noted", count > 0); if (count) el.dataset.n = String(count); else delete el.dataset.n;
+    });
+  }
+  function notesText() {
+    const mine = notesOf(), order: string[] = [];
+    for (const n of mine) if (!order.includes(n.url)) order.push(n.url);
+    const blocks = order.map((url, i) => {
+      const of = mine.filter((n) => n.url === url), b = of[0];
+      return `${i + 1}. ${b.name} (${b.channel ? b.channel + ", " : ""}${b.w}x${b.h})\n` + of.map((n) => "   - " + n.text.replace(/\n/g, "\n     ")).join("\n");
+    });
+    return `Comments on single banners (${mine.length}). Each comment is only for the banner named above it:\n\n` + blocks.join("\n\n");
+  }
+
   function stage(t: any) {
     stageOf = t; ask(t);
     const list = listOf(t), st = $("#stage");
@@ -252,10 +278,22 @@ export function start(me: Me): () => void {
     const tile = (x: any, n: number) => { const k = Math.min(64 / x.w, 40 / x.h); return `<button data-shot="${n}" title="${esc(x.name)}" aria-label="${esc(x.name)}"><i style="width:${Math.max(8, Math.round(x.w * k))}px;height:${Math.max(6, Math.round(x.h * k))}px"></i><span>${x.w}×${x.h}</span><small>${esc(x.name.replace(/^\s*\d+\s*[x×]\s*\d+\s*/i, "") || x.channel)}</small></button>`; };
     st.innerHTML = `<header class="shead"><b></b><em></em><span></span></header>
       <div class="view">${many ? `<button class="btn icon nav prev" aria-label="Previous banner">${ARROW}</button>` : ""}<div class="pic"></div>${many ? `<button class="btn icon nav next" aria-label="Next banner">${ARROW}</button>` : ""}</div>
+      <form class="note" id="noteform"><textarea id="notetext" rows="1" placeholder="Comment on this banner: what to change…" aria-label="Comment on this banner"></textarea><button class="btn">Add comment</button></form>
       ${many ? `<div class="thumbs">${list.map(tile).join("")}</div>` : ""}`;
+    const nt = st.querySelector("#notetext") as any;
+    nt.oninput = () => { nt.style.height = "auto"; nt.style.height = Math.min(nt.scrollHeight, 120) + "px"; };
+    nt.onkeydown = (e: any) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); st.querySelector("#noteform").requestSubmit(); } };
+    st.querySelector("#noteform").onsubmit = (e: Event) => {
+      e.preventDefault();
+      const text = nt.value.trim(), b = listOf(t)[shotAt[t.id] || 0];
+      if (!text || !b) { nt.focus(); return; }
+      (notes[t.id] = notes[t.id] || []).push({ url: b.url, name: b.name, w: b.w, h: b.h, channel: b.channel || "", text });
+      nt.value = ""; nt.oninput(); noteList(); nt.focus();
+    };
     st.querySelectorAll("[data-shot]").forEach((el: any) => el.onclick = () => showShot(+el.dataset.shot));
     if (many) { st.querySelector(".prev").onclick = () => showShot(shotAt[t.id] - 1); st.querySelector(".next").onclick = () => showShot(shotAt[t.id] + 1); }
     showShot(Math.min(shotAt[t.id] || 0, list.length - 1));
+    noteList();
   }
 
   function drawer(t: any, feed: any[]) {
@@ -272,6 +310,7 @@ export function start(me: Me): () => void {
       $("#dacts").innerHTML = acts;
       $("#dacts").querySelectorAll("[data-act]").forEach((el: any) => el.onclick = () => { const a = t.actions[+el.dataset.act]; press(a.data, null, a.confirm); });
     }
+    if ($("#notebox").dataset.of !== t.id) { $("#notebox").dataset.of = t.id; noteList(); }
     phText = "Revisions or an answer for “" + t.title + "”…";
     fitPlaceholder();
     const key = t.id + JSON.stringify(feed.map((m: any) => [m.id, m.buttons]));
@@ -556,8 +595,9 @@ export function start(me: Me): () => void {
   };
   $("#send").onclick = send;
   async function send() {
-    const text = ta.value.trim();
-    if (!sel || (!text && !file)) return;
+    const own = ta.value.trim(), mine = notesOf();
+    if (!sel || (!own && !file && !mine.length)) return;
+    const text = mine.length ? notesText() + (own ? "\n\nFor the whole campaign:\n" + own : "") : own;
     const body: any = { text, ticket: sel, thread: S && S.selected ? S.selected.thread : null };
     $("#send").disabled = true;
     try {
@@ -568,6 +608,7 @@ export function start(me: Me): () => void {
       }
       await api("/api/send", body);
       ta.value = ""; ta.oninput(); $("#fileinput").value = ""; attach(null); lastFeed = "";
+      if (mine.length) { delete notes[body.ticket]; noteList(); }
       toast("Sent to Sofia"); soon();
     } catch (e: any) { toast("Not sent: " + e.message); }
     finally { $("#send").disabled = false; }

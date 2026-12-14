@@ -84,6 +84,7 @@ export const MARKUP = `<div class="frame">${SIDE}<div class="app home">
     <div class="dacts" id="dacts"></div>
   </div>
   <div class="feed" id="feed"></div>
+  <ul class="notes" id="notebox" aria-label="Comments on the banners, not sent yet"></ul>
   <div class="file" id="filebox"></div>
   <div class="compose">
     <button class="btn icon" id="attach" title="Attach a file (PDF, image, document)" aria-label="Attach a file">${CLIP}</button>
