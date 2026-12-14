@@ -497,6 +497,16 @@ export function start(me: Me): () => void {
     at.value = ""; at.oninput(); askFiles = []; askList();
   };
   // the same field in small, above the board when the board is on top
+  // Typing in it opens the full field with what was typed, the caret after it (the user 2026-12-14).
+  const grow = (e: any) => {
+    const box = $("#minitext");
+    if (e.isComposing || !box.value) return;
+    const text = box.value; box.value = "";
+    view(true, false);
+    at.value = text; at.oninput(); at.focus({ preventScroll: true }); at.setSelectionRange(text.length, text.length);
+  };
+  $("#minitext").oninput = grow;
+  $("#minitext").addEventListener("compositionend", grow);
   $("#askmini").onsubmit = (e: Event) => {
     e.preventDefault();
     const box = $("#minitext"), text = box.value.trim();
