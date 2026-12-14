@@ -417,17 +417,16 @@ export function start(me: Me): () => void {
     if (!settings) { home = toHome; sessionStorage.setItem(VIEW_KEY, home ? "home" : "board"); }
     const app = $(".app");
     app.classList.toggle("set", settings); app.classList.toggle("home", home && !settings);
-    $("#tocamp span").textContent = home ? "My campaigns" : "Ask Sofia";
-    $("#tocamp").title = home ? "Raise the board to the top" : "Back to the Ask Sofia field";
     const page = settings ? "settings" : home ? "home" : "campaigns";
     document.querySelectorAll<HTMLElement>("#side [data-nav]").forEach((el) => {
       const on = el.dataset.nav === page;
       el.classList.toggle("on", on); if (on) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current");
+      if (on) el.scrollIntoView({ block: "nearest", inline: "nearest" });   // the phone's menu is a row that scrolls
     });
     if (home && !settings && focus) setTimeout(() => $("#asktext").focus({ preventScroll: true }), 320);
   }
   view(home, false);
-  $("#tocamp").onclick = () => view(!home);
+  $("#tocamp").onclick = () => view(false);
   document.querySelectorAll<HTMLElement>("#side [data-nav]").forEach((el) => el.onclick = () => {
     const key = el.dataset.nav;
     if (key === "home" || key === "campaigns") view(key === "home");
@@ -466,11 +465,14 @@ export function start(me: Me): () => void {
     wheelAt = now;
     pull(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY, e.target);
   };
-  const onTouchStart = (e: TouchEvent) => { touchY = outside(e.target) || e.touches.length > 1 ? null : e.touches[0].clientY; spent = false; pulled = 0; };
+  let touchX = 0, sideways = false;
+  const onTouchStart = (e: TouchEvent) => { touchY = outside(e.target) || e.touches.length > 1 ? null : e.touches[0].clientY; touchX = e.touches[0].clientX; sideways = false; spent = false; pulled = 0; };
   const onTouchMove = (e: TouchEvent) => {
     if (touchY === null) return;
-    const y = e.touches[0].clientY, dy = touchY - y;
-    touchY = y; pull(dy, e.target);
+    const x = e.touches[0].clientX, y = e.touches[0].clientY, dx = touchX - x, dy = touchY - y;
+    touchX = x; touchY = y;
+    if (Math.abs(dx) > Math.abs(dy)) sideways = true;   // a swipe between the columns is not a page switch
+    if (!sideways) pull(dy, e.target);
   };
   document.addEventListener("wheel", onWheel, { passive: true });
   document.addEventListener("touchstart", onTouchStart, { passive: true });
@@ -493,6 +495,14 @@ export function start(me: Me): () => void {
     openRequest(null);
     $("#rbrief").value = text; reqFiles = askFiles; fileList();
     at.value = ""; at.oninput(); askFiles = []; askList();
+  };
+  // the same field in small, above the board when the board is on top
+  $("#askmini").onsubmit = (e: Event) => {
+    e.preventDefault();
+    const box = $("#minitext"), text = box.value.trim();
+    if (!text) { box.focus(); return; }
+    openRequest(null);
+    $("#rbrief").value = text; box.value = "";
   };
   $("#reqform").onsubmit = submitRequest;
   $("#rattach").onclick = () => $("#rfiles").click();

@@ -13,7 +13,7 @@
   --lift:0 1px 0 rgba(255,255,255,.03) inset; --deep:0 24px 60px -10px rgba(0,0,0,.7);
 }}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%}
+html,body{margin:0;height:100%;overscroll-behavior:none}
 body{background:var(--bg);color:var(--ink);font:14px/1.45 var(--font),system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
 button,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
@@ -85,12 +85,16 @@ h1,h2,h3,p{margin:0}
 .asktips{flex:none;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 .asktips button{border:1px solid var(--line);background:color-mix(in srgb,var(--card) 70%,transparent);border-radius:999px;padding:7px 15px;font-weight:500;transition:border-color .15s,background .15s}
 .asktips button:hover{border-color:var(--accent);background:var(--card)}
-.tocamp{flex:none;align-self:flex-start;border:0;background:none;border-radius:999px;padding:4px 12px 4px 8px;margin:-4px 0 -6px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-weight:600;font-size:13px;transition:color .15s,background .15s}
-.tocamp:hover{color:var(--accent);background:var(--accent-soft)}
-.tocamp svg{rotate:180deg;transition:rotate .3s}
-.app.home .tocamp{align-self:center;margin:0;padding:8px 18px 8px 14px;font-size:14px;color:var(--ink);background:var(--card);border:1px solid var(--line);box-shadow:var(--lift)}
-.app.home .tocamp:hover{border-color:var(--accent);color:var(--accent)}
-.app.home .tocamp svg{rotate:0deg}
+.tocamp{display:none;flex:none;align-self:center;border-radius:999px;padding:8px 18px 8px 14px;align-items:center;gap:6px;font-weight:600;font-size:14px;color:var(--ink);background:var(--card);border:1px solid var(--line);box-shadow:var(--lift);transition:color .15s,border-color .15s}
+.app.home .tocamp{display:inline-flex}
+.tocamp:hover{border-color:var(--accent);color:var(--accent)}
+/* the field in small, centred above the board when the board is on top */
+.askmini{flex:none;align-self:center;width:min(560px,100%);margin:-4px 0 -2px;display:flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px 4px 4px 18px;box-shadow:var(--lift);transition:border-color .15s,box-shadow .15s}
+.app.home .askmini{display:none}
+.askmini:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
+.askmini input{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;font-size:14.500px;color:var(--ink);text-overflow:ellipsis}
+.askmini input::placeholder{color:var(--muted);opacity:.85}
+.askmini .btn{width:32px;height:32px;border-radius:50%;padding:0}
 .app.home{padding-bottom:0}
 .app.home .board{flex:0 0 clamp(118px,21dvh,190px)}
 .app.home .col{border-radius:14px 14px 0 0}
@@ -99,7 +103,7 @@ h1,h2,h3,p{margin:0}
 /* Settings: its own page, from the left menu */
 .settings{display:none;flex:1;min-height:0;overflow-y:auto;flex-direction:column;gap:14px;width:min(760px,100%);padding-top:6px}
 .app.set .settings{display:flex}
-.app.set .ask,.app.set .tocamp,.app.set .board{display:none}
+.app.set .ask,.app.set .tocamp,.app.set .board,.app.set .askmini{display:none}
 .settings>h2{font-size:22px;font-weight:650;letter-spacing:-.01em}
 .setrow{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;display:flex;flex-direction:column;gap:14px;box-shadow:var(--lift)}
 .setrow h3{font-size:15px;font-weight:650}
@@ -271,6 +275,7 @@ h1,h2,h3,p{margin:0}
   .side{width:auto;margin:0;padding:4px 6px;border-radius:0;border-width:1px 0 0;flex-direction:row;overflow-x:auto;overflow-y:hidden}
   .side button{min-width:74px;padding:6px 4px} .side button[data-nav=settings]{margin-top:0}
   .app{height:auto;min-height:0}
+  .askmini input,.askbox textarea,.compose textarea,.field input:not([type=checkbox]):not([type=radio]),.field textarea,.find input{font-size:16px}   /* iOS zooms into smaller fields */
   .app{padding:12px 12px 14px}
   .board{grid-template-columns:repeat(4,82vw)}
   .pop{right:12px}

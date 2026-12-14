@@ -63,6 +63,10 @@ export const MARKUP = `<div class="frame">${SIDE}<div class="app home">
     </div>
   </section>
   <button type="button" class="tocamp" id="tocamp" aria-controls="board">${UP}<span>My campaigns</span></button>
+  <form class="askmini" id="askmini" aria-label="Ask Sofia">
+    <input id="minitext" placeholder="Ask Sofia: a request, a brief, anything about your campaigns…" aria-label="Ask Sofia" autocomplete="off">
+    <button class="btn primary icon" aria-label="Send" title="Send">${UP}</button>
+  </form>
   <main class="board" id="board"></main>
 </div></div>
 <div class="pop" id="notices" hidden>
