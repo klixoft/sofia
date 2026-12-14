@@ -26,7 +26,7 @@ type Me = { email: string; name: string; image: string };
 export function start(me: Me): () => void {
   const $ = (s: string) => document.querySelector(s) as any;
   let S: any = null, sel: string | null = decodeURIComponent(location.hash.slice(1)) || null, file: File | null = null;
-  let lastFeed = "", lastBoard = "", lastNotices = "", lastModels = "", busy = false, noticesOpen = false, modelsOpen = false;
+  let lastFeed = "", lastBoard = "", lastNotices = "", lastModels = "", busy = false, noticesOpen = false;
   // a placeholder stays on one line: cut to the field's width, with an ellipsis (CSS cannot do it in a textarea)
   let phText = "", phCtx: any = null;
   function fitPlaceholder() {
@@ -323,10 +323,6 @@ export function start(me: Me): () => void {
     img.src = me.image;
   }
   avatar();
-  function toggleModels(open: boolean) {
-    modelsOpen = open; $("#modelmenu").hidden = !open; $("#model").setAttribute("aria-expanded", String(open));
-  }
-
   function render() {
     const s = S;
     if (s.waiting) {
@@ -344,12 +340,10 @@ export function start(me: Me): () => void {
     pb.onclick = () => command(s.paused ? "/ready" : "/pause");
     document.querySelectorAll<HTMLButtonElement>(".seg button").forEach((b) => { b.classList.toggle("on", b.dataset.mode === s.mode); b.onclick = () => { if (b.dataset.mode !== s.mode) command("/" + b.dataset.mode); }; });
     const current = s.model || "default";
-    const picked = s.models.find((x: any) => x.value === current);
-    $("#modelname").textContent = "Coordinator: " + (picked ? picked.label : current);
-    const options = s.models.map((x: any) => `<button role="option" aria-selected="${x.value === current}" data-model="${esc(x.value)}">${esc(x.label)}</button>`).join("");
+    const options = s.models.map((x: any) => `<button type="button" role="radio" aria-checked="${x.value === current}" class="${x.value === current ? "on" : ""}" data-model="${esc(x.value)}">${esc(x.label)}</button>`).join("");
     if (options !== lastModels) {
-      lastModels = options; $("#modelmenu").innerHTML = options;
-      $("#modelmenu").querySelectorAll("[data-model]").forEach((el: any) => el.onclick = () => { toggleModels(false); if (el.dataset.model !== current) press("md:" + el.dataset.model, null); });
+      lastModels = options; $("#modelopts").innerHTML = options;
+      $("#modelopts").querySelectorAll("[data-model]").forEach((el: any) => el.onclick = () => { if (el.dataset.model !== current) press("md:" + el.dataset.model, null); });
     }
     let b = "";
     if (!s.connected) b += `<div class="banner bad">Sofia is offline${s.seen ? " since " + esc(when(s.seen)) : ""}: her computer is off or asleep, or Sofia is stopped. What you send now waits until she is back.</div>`;
@@ -412,32 +406,69 @@ export function start(me: Me): () => void {
   }
 
   $("#check").onclick = () => { command("/list"); toast("Checking MRM… new tickets appear in To do"); };
-  $("#model").onclick = (e: any) => { e.stopPropagation(); toggleModels(!modelsOpen); };
   $("#close").onclick = () => select(null);
   $("#scrim").onclick = () => { if (req) closeRequest(); else select(null); };
   $("#reqclose").onclick = closeRequest;
   // ---------- the page's two states: the "Ask Sofia" field with the board low under it, or the board on top ----------
   let home = !sel && sessionStorage.getItem(VIEW_KEY) !== "board";
-  function view(toHome: boolean, focus = true) {
-    home = toHome; sessionStorage.setItem(VIEW_KEY, home ? "home" : "board");
-    $(".app").classList.toggle("home", home);
+  let settings = false;
+  function view(toHome: boolean, focus = true, toSettings = false) {
+    settings = toSettings;
+    if (!settings) { home = toHome; sessionStorage.setItem(VIEW_KEY, home ? "home" : "board"); }
+    const app = $(".app");
+    app.classList.toggle("set", settings); app.classList.toggle("home", home && !settings);
     $("#tocamp span").textContent = home ? "My campaigns" : "Ask Sofia";
     $("#tocamp").title = home ? "Raise the board to the top" : "Back to the Ask Sofia field";
+    const page = settings ? "settings" : home ? "home" : "campaigns";
     document.querySelectorAll<HTMLElement>("#side [data-nav]").forEach((el) => {
-      const on = el.dataset.nav === (home ? "home" : "campaigns");
+      const on = el.dataset.nav === page;
       el.classList.toggle("on", on); if (on) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current");
     });
-    if (home && focus) setTimeout(() => $("#asktext").focus({ preventScroll: true }), 320);
+    if (home && !settings && focus) setTimeout(() => $("#asktext").focus({ preventScroll: true }), 320);
   }
   view(home, false);
   $("#tocamp").onclick = () => view(!home);
   document.querySelectorAll<HTMLElement>("#side [data-nav]").forEach((el) => el.onclick = () => {
     const key = el.dataset.nav;
     if (key === "home" || key === "campaigns") view(key === "home");
+    else if (key === "settings") view(home, false, true);
     else toast(el.textContent + " is not connected yet");
   });
   $("#tipcampaigns").onclick = () => view(false);
   $("#tiprequest").onclick = () => openRequest(null);
+  // The same by scrolling: down on the Ask Sofia page raises the board; up on the board, with the column under
+  // the pointer already at its top when the gesture began, brings the field back. One switch per gesture.
+  let gestureAt = 0, gestureOk = false, pulled = 0, switchedAt = 0, touchY: number | null = null;
+  const roomFor = (target: any, down: boolean) => {   // may what is under the pointer still scroll that way itself?
+    const box = target?.closest?.(".cards,textarea,.menu,.poplist") as HTMLElement | null;
+    if (!box || getComputedStyle(box).overflowY === "hidden") return false;
+    return down ? box.scrollTop + box.clientHeight < box.scrollHeight - 1 : box.scrollTop > 0;
+  };
+  const outside = (target: any) => sel || req || settings || !target?.closest?.(".app");
+  function pull(dy: number, target: any, fresh: boolean) {
+    const now = Date.now();
+    if (fresh) { gestureOk = !roomFor(target, dy > 0); pulled = 0; }
+    if (!gestureOk || now - switchedAt < 700) return;
+    if ((dy > 0) !== home) { pulled = 0; return; }   // only down from the field, only up from the board
+    pulled += Math.abs(dy);
+    if (pulled > 50) { switchedAt = now; gestureOk = false; view(!home, false); }
+  }
+  const onWheel = (e: WheelEvent) => {
+    if (e.ctrlKey || outside(e.target) || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    const now = Date.now(), fresh = now - gestureAt > 220; gestureAt = now;
+    pull(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY, e.target, fresh);
+  };
+  let touchNew = false;
+  const onTouchStart = (e: TouchEvent) => { touchY = outside(e.target) || e.touches.length > 1 ? null : e.touches[0].clientY; touchNew = true; };
+  const onTouchMove = (e: TouchEvent) => {
+    if (touchY === null) return;
+    const y = e.touches[0].clientY, dy = touchY - y;
+    if (!dy) return;
+    touchY = y; pull(dy, e.target, touchNew); touchNew = false;
+  };
+  document.addEventListener("wheel", onWheel, { passive: true });
+  document.addEventListener("touchstart", onTouchStart, { passive: true });
+  document.addEventListener("touchmove", onTouchMove, { passive: true });
   // What is written here opens the new-request form with it as the brief (and its files): MRM takes no request yet.
   let askFiles: string[] = [];
   const at = $("#asktext");
@@ -464,14 +495,13 @@ export function start(me: Me): () => void {
   $("#bell").onclick = (e: any) => { e.stopPropagation(); toggleNotices(!noticesOpen); };
   const onDocClick = (e: any) => {
     if (noticesOpen && !e.target.closest("#notices")) toggleNotices(false);
-    if (modelsOpen && !e.target.closest("#modelmenu")) toggleModels(false);
   };
   const onKey = (e: KeyboardEvent) => {
     if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && sel && !req && stageOf?.id === sel && listOf(stageOf).length > 1 && !(e.target as any)?.closest?.("textarea,input,select")) {
       e.preventDefault(); showShot(shotAt[sel] + (e.key === "ArrowLeft" ? -1 : 1)); return;
     }
     if (e.key !== "Escape") return;
-    if (modelsOpen) { toggleModels(false); $("#model").focus(); } else if (noticesOpen) toggleNotices(false); else if (req) closeRequest(); else if (sel) select(null);
+    if (noticesOpen) toggleNotices(false); else if (req) closeRequest(); else if (sel) select(null);
   };
   document.addEventListener("click", onDocClick);
   document.addEventListener("keydown", onKey);
@@ -519,7 +549,7 @@ export function start(me: Me): () => void {
   load();
   const timer = setInterval(load, 3000);
   return () => {
-    clearInterval(timer); window.removeEventListener("resize", fitPlaceholder); window.removeEventListener("resize", onResize);
+    clearInterval(timer); document.removeEventListener("wheel", onWheel); document.removeEventListener("touchstart", onTouchStart); document.removeEventListener("touchmove", onTouchMove); window.removeEventListener("resize", fitPlaceholder); window.removeEventListener("resize", onResize);
     document.removeEventListener("click", onDocClick); document.removeEventListener("keydown", onKey);
   };
 }
