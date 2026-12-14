@@ -423,10 +423,19 @@ export function start(me: Me): () => void {
     $(".app").classList.toggle("home", home);
     $("#tocamp span").textContent = home ? "My campaigns" : "Ask Sofia";
     $("#tocamp").title = home ? "Raise the board to the top" : "Back to the Ask Sofia field";
+    document.querySelectorAll<HTMLElement>("#side [data-nav]").forEach((el) => {
+      const on = el.dataset.nav === (home ? "home" : "campaigns");
+      el.classList.toggle("on", on); if (on) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current");
+    });
     if (home && focus) setTimeout(() => $("#asktext").focus({ preventScroll: true }), 320);
   }
   view(home, false);
   $("#tocamp").onclick = () => view(!home);
+  document.querySelectorAll<HTMLElement>("#side [data-nav]").forEach((el) => el.onclick = () => {
+    const key = el.dataset.nav;
+    if (key === "home" || key === "campaigns") view(key === "home");
+    else toast(el.textContent + " is not connected yet");
+  });
   $("#tipcampaigns").onclick = () => view(false);
   $("#tiprequest").onclick = () => openRequest(null);
   // What is written here opens the new-request form with it as the brief (and its files): MRM takes no request yet.

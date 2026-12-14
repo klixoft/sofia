@@ -9,7 +9,22 @@ const CLOSE = `<svg viewBox="0 0 20 20" width="18" height="18" fill="none" strok
 
 const UP = `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15.500V4.500M5 9.500l5-5 5 5"/></svg>`;
 
-export const MARKUP = `<div class="app home">
+// the left menu: Home is the Ask Sofia field, Campaigns the board; the other sections are not built yet
+const ICON = (d: string) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const NAV: [string, string, string][] = [
+  ["home", "Home", `<path d="M4 10.500 12 4l8 6.500V19a1 1 0 0 1-1 1h-4.500v-5.500h-5V20H5a1 1 0 0 1-1-1Z"/>`],
+  ["campaigns", "Campaigns", `<path d="m12 3.500 8.500 4.500L12 12.500 3.500 8Z"/><path d="m3.500 12.200 8.500 4.500 8.500-4.500M3.500 16.200l8.500 4.500 8.500-4.500"/>`],
+  ["media", "Media plan", `<circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="4.700"/><circle cx="12" cy="12" r="1.200" fill="currentColor"/>`],
+  ["inventory", "Inventory curation", `<rect x="4" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.500"/>`],
+  ["reports", "Reports", `<rect x="4" y="13" width="4" height="7" rx="1.200"/><rect x="10" y="9" width="4" height="11" rx="1.200"/><rect x="16" y="4" width="4" height="16" rx="1.200"/>`],
+  ["eagle", "Eagle View", `<path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12Z"/><circle cx="12" cy="12" r="3"/>`],
+  ["newsletter", "Newsletter", `<path d="M4 6.500A1.500 1.500 0 0 1 5.500 5h9A1.500 1.500 0 0 1 16 6.500V19H5.500A1.500 1.500 0 0 1 4 17.500Z"/><path d="M16 9.500h2.500A1.500 1.500 0 0 1 20 11v6a2 2 0 0 1-2 2h-2M7.200 9h5.600M7.200 12.300h5.600M7.200 15.600h3"/>`],
+  ["settings", "Settings", `<circle cx="12" cy="12" r="6.200"/><circle cx="12" cy="12" r="2.400"/><path d="M12 2.800v3M12 18.200v3M2.800 12h3M18.200 12h3M5.500 5.500l2.100 2.100M16.400 16.400l2.100 2.100M5.500 18.500l2.100-2.100M16.400 7.600l2.100-2.100"/>`],
+];
+const SIDE = `<nav class="side" id="side" aria-label="Sections">${NAV.map(([key, label, d]) =>
+  `<button type="button" data-nav="${key}"${key === "home" || key === "campaigns" ? "" : ` class="later" title="${label}: not connected yet"`}>${ICON(d)}<span>${label}</span></button>`).join("")}</nav>`;
+
+export const MARKUP = `<div class="frame">${SIDE}<div class="app home">
   <header class="top">
     <h1 class="logo">${LOGO}<i id="alive"></i></h1>
     <span class="status" id="status"></span>
@@ -46,7 +61,7 @@ export const MARKUP = `<div class="app home">
   </section>
   <button type="button" class="tocamp" id="tocamp" aria-controls="board">${UP}<span>My campaigns</span></button>
   <main class="board" id="board"></main>
-</div>
+</div></div>
 <div class="pop" id="notices" hidden>
   <h2>Notices from Sofia</h2>
   <div class="poplist" id="noticelist"></div>
