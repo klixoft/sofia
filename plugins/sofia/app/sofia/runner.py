@@ -49,6 +49,10 @@ POLL_SCHEMA = {
             "reason": {"type": ["string", "null"]}, "am_brief_ready": {"type": "boolean"},
             "mrm_status": {"type": "string"}, "space": {"type": "string"},
             "assigned_to_id": {"type": ["string", "null"]}, "designer_id": {"type": ["string", "null"]},
+            "designer_email": {"type": ["string", "null"]}, "assigned_to_email": {"type": ["string", "null"]},
+            # team mode: everyone MRM ties to the ticket (its own "my work" rule), for the panel's per-person board
+            "people": {"type": "array", "items": {"type": "object", "properties": {
+                "email": {"type": "string"}, "relation": {"type": "string"}}, "required": ["email"]}},
             "showcase_slug": {"type": ["string", "null"]}},
         "required": ["ticket_id", "title", "assigned_to_id", "designer_id"]}},
         "me": {"type": "string"}},
@@ -78,11 +82,23 @@ def poll_prompt(cfg, known=()):
         "Return every ticket of every answer exactly as the tool gives it, nothing invented and "
         "nothing filtered out: ticket_id, title, priority, due_date, reason, am_brief_ready, "
         "`assigned_to_id` (the ticket's own field), `designer_id` (the user_id of the row's "
-        "`space.designer`, null when that is null), and `space` and `mrm_status` = the space and "
-        "status of the call that listed it. A ticket listed by two calls is returned twice.%(showcase)s\n"
+        "`space.designer`, null when that is null), `designer_email` (that designer's `email`) and "
+        "`assigned_to_email` (the email of the row's `assigned_to`, null when none), `people` (the row's `people` "
+        "list as given, each person's email and relation; [] when the row has none), and `space` and `mrm_status` = "
+        "the space and status of the call that listed it. A ticket listed by two calls is returned twice.%(showcase)s\n"
         "Call no other tools and change nothing."
         % {"server": cfg["mrm_server"], "n": len(calls), "calls": "\n".join("- " + c for c in calls),
            "showcase": showcase})
+
+
+def owner(row):
+    """Who the ticket's work belongs to: the board's designer, or with no designer there the ticket's assignee
+    (the same rule as mine()). (user_id, email) or None."""
+    if row.get("designer_id"):
+        return row["designer_id"], row.get("designer_email")
+    if row.get("assigned_to_id"):
+        return row["assigned_to_id"], row.get("assigned_to_email")
+    return None
 
 
 def mine(row, me):
@@ -217,14 +233,17 @@ def handin_prompt(ticket, cfg):
         "`detail` the tool's own words for anything refused or missing (e.g. a checklist)." % args)
 
 
-def handin_cmd(cfg, ticket):
+def handin_cmd(cfg, ticket, acc=None):
+    """acc (team.access): the hand-in acts in MRM as the ticket's owner, through the per-run server."""
+    from . import team
+    base, cfg = cfg, team.as_owner(cfg, acc)
     tools = ["mcp__%s__set_status" % cfg["mrm_server"], "mcp__%s__presentation_summary" % cfg["mrm_server"]]
     if not status_only(ticket):
         tools.insert(0, "mcp__%s__add_demo_link" % cfg["mrm_server"])
     cmd = [cfg["claude_bin"], "-p", handin_prompt(ticket, cfg), "--output-format", "json",
            "--json-schema", json.dumps(HANDIN_SCHEMA),
            "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
-           "--no-session-persistence", "--allowedTools"] + tools
+           "--no-session-persistence"] + team.mcp_args(base, acc) + ["--allowedTools"] + tools
     if cfg.get("poll_model"):
         cmd += ["--model", cfg["poll_model"]]
     return cmd + list(cfg.get("extra_poll_args") or [])
@@ -273,10 +292,12 @@ def showcases_cmd(cfg, ids):
     return cmd + list(cfg.get("extra_poll_args") or [])
 
 
-def build_cmd(cfg, ticket, prompt, resume):
+def build_cmd(cfg, ticket, prompt, resume, acc=None):
+    """acc (team.access): the session acts in MRM as the ticket's owner, through the per-run server."""
+    from . import team
     cmd = [cfg["claude_bin"], "-p", prompt, "--output-format", "json",
            "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
-           "--append-system-prompt", PROTOCOL]
+           "--append-system-prompt", PROTOCOL + team.owner_note(acc)] + team.mcp_args(cfg, acc)
     if resume:
         cmd += ["--resume", ticket["session_id"]]
     else:
