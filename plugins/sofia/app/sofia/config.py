@@ -54,6 +54,13 @@ DEFAULTS = {
     "lobby_api": "https://api.beepath.io",
     "lobby_secret": None,
     "lobby_timeout_minutes": 30,
+    # team mode (sofia/team.py): one Sofia works every designer's tickets, acting in MRM as each ticket's designer
+    # with a short-lived token MRM gives for that ticket (POST <lobby_api>/api/sofia/grant, with team_secret).
+    # Off unless both are set.
+    "team": False,
+    "team_secret": None,
+    "team_max_per_owner": 2,         # what Sofia starts herself: at most this many of one designer's at once
+    "team_max_interactive": 4,       # what people start (their message, a pick, a restart): at most this many at once
 }
 
 

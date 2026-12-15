@@ -195,7 +195,7 @@ DONE_SHOWN = 30
 DONE_DAYS = 21
 
 
-def ticket_card(t, cfg, state, now):
+def ticket_card(t, cfg, state, now, places=None):
     label, group = STATES.get(t["state"], (t["state"], "queue"))
     kind, _ = Sofia.kind(t)
     reason = (t.get("reason") or "").lower()
@@ -231,6 +231,9 @@ def ticket_card(t, cfg, state, now):
         "minutes": int((now - started) / 60) if t["state"] == "running" and started else None,
         "quiet": int((now - (t.get("last_activity") or started)) / 60) if t["state"] == "running" and started else None,
         "progress": t.get("progress_text") or "", "listed": t.get("listed", True),
+        # team mode: whose ticket it is, everyone MRM ties to it (the panel shows each person theirs), its place in line
+        "owner": t.get("owner_email") or "", "people": list(t.get("people") or []),
+        "place": (places or {}).get(t["id"]),
         "at": max(t.get("approved_at") or 0, t.get("closed_at") or 0, started, t.get("first_seen") or 0),
         "actions": [{"text": a, "data": d, "style": s, "confirm": c} for a, d, s, c in actions],
     }
@@ -246,8 +249,9 @@ def snapshot(chan, ticket=None):
     cfg, state = config.load_config(), config.load_state()
     now = time.time()
     cards = []
+    places = Sofia.queue_places(state)
     for t in state["tickets"].values():
-        card = ticket_card(t, cfg, state, now)
+        card = ticket_card(t, cfg, state, now, places)
         if card["group"] == "new" and not card["listed"]:
             continue   # Sofia's list hides tickets MRM no longer gives you
         if card["group"] == "done" and now - card["at"] > DONE_DAYS * 86400:
@@ -262,7 +266,7 @@ def snapshot(chan, ticket=None):
     polling = not state["paused"] or paused_by == "user"
     selected = next((c for c in cards if c["id"] == ticket), None) if ticket else None
     if ticket and not selected and ticket in state["tickets"]:
-        selected = ticket_card(state["tickets"][ticket], cfg, state, now)
+        selected = ticket_card(state["tickets"][ticket], cfg, state, now, places)
     return {
         "now": now,
         "alive": now - chan.seen < ALIVE_SECONDS,
@@ -276,6 +280,7 @@ def snapshot(chan, ticket=None):
         "next_poll": last_poll + cfg["poll_minutes"] * 60 if polling and last_poll else None,
         "poll_error": state.get("poll_error") or "",
         "max_parallel": cfg["max_parallel"],
+        "team": bool(cfg.get("team")),
         "workspace": cfg["workspace"],
         "tickets": cards,
         "selected": selected,
