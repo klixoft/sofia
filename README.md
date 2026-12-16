@@ -1,106 +1,147 @@
 # Sofia
 
-Диспетчер баннерных проектов. Берёт тикеты из MRM, запускает для каждого фоновую сессию
-Claude Code с `/banner-kit:banner-brief`, присылает ссылку на кампанию во Flow в Telegram и
-передаёт ваши правки обратно в ту же сессию.
+A dispatcher of banner projects. She takes tickets from MRM, starts a background Claude Code session for each one with
+`/banner-kit:banner-brief`, sends you the link to the campaign in Flow (in Telegram or a web panel), passes your
+revisions back to the same session, and hands the finished project in to MRM.
 
-Сама София ничего не меняет в banner-kit, MRM и Flow — всё делает сессия Claude Code.
+Sofia herself does not build banners or change banner-kit: the Claude Code sessions she starts do all the work in Flow
+and MRM.
 
-## Что нужно на компьютере
+## What the computer needs
 
-- Claude Code, вошедший в аккаунт в терминале: `claude auth login`
-  (вход терминала отдельный от приложения; от него же берутся коннекторы MRM и Flow)
-- плагин banner-kit и его рабочая папка
-- Python 3 (на Mac уже есть). Сторонних библиотек нет.
+- Claude Code, signed in from the terminal: `claude auth login`
+  (the terminal has its own sign-in, separate from the app; the MRM and Flow connectors come from that account)
+- the banner-kit plugin and its workspace
+- Python 3 (Macs usually have it). No third-party libraries.
 
-## Установка
+## Install
 
 ```
-claude plugin marketplace add ppavlushka/sofia
+claude plugin marketplace add klixoft/sofia
 claude plugin install sofia@sofia-marketplace
 ```
 
-Перезапустите Claude Code, затем:
+Restart Claude Code, then:
 
-- `/sofia:setup` — подключить бота и группу в Telegram, проверить готовность
-- `/sofia:start` — включить (сразу и при каждом входе в систему)
-- `/sofia:status` — что сейчас в работе
-- `/sofia:stop` — выключить
+- `/sofia:setup`: connect the Telegram bot and group, and check that everything is ready
+- `/sofia:start`: turn Sofia on (now and at every login)
+- `/sofia:status`: what is in progress
+- `/sofia:stop`: turn Sofia off
 
-Обновление: `claude plugin marketplace update sofia-marketplace && claude plugin update sofia@sofia-marketplace`,
-перезапуск Claude Code, затем `~/.sofia/app/bin/sofia restart`.
+To update: `claude plugin marketplace update sofia-marketplace && claude plugin update sofia@sofia-marketplace`,
+restart Claude Code, then run `~/.sofia/app/bin/sofia restart`. Builds in progress are not interrupted.
 
-## Windows и веб-панель вместо Telegram
+## Windows, and the web panel instead of Telegram
 
-На Windows София говорит с вами не через Telegram, а через страницу в браузере: **http://localhost:8788**
-(открывается только на этом компьютере; ярлык «Sofia» на рабочем столе). Там то же, что у бота: пауза и снятие паузы,
-авто / ручной режим, модель координатора, «Проверить MRM», список проектов со статусами (собирается, ждёт ответа,
-на проверке, в очереди, не взят) и пометками brief ready / бриф не готов / proactive, кнопки «Взять», «Одобрить»,
-«Внести правки», «Веду сам», «Собрать с нуля», и лента каждого проекта — правки, ответы и файлы пишутся туда.
+On Windows Sofia talks to you through a page in the browser instead of Telegram: **http://localhost:8788** (it opens only
+on this computer; there is a “Sofia” shortcut on the desktop). It does what the bot does: pause and resume, auto or
+manual mode, the coordinator's model, an MRM check, the list of projects with their statuses and brief marks, the
+buttons to take, approve, apply revisions, handle a ticket yourself or start from scratch, and a feed for each project
+where you write revisions and answers and attach files.
 
-Нужно: Python 3 с python.org (галочка «Add python.exe to PATH»), Git for Windows (Git Bash), Claude Code,
-вошедший в аккаунт (`claude auth login`), плагины banner-kit и sofia. Затем в Claude Code на этой машине:
+You need Python 3 from python.org (tick “Add python.exe to PATH”), Git for Windows (Git Bash), Claude Code signed in
+(`claude auth login`), and the banner-kit and sofia plugins. Then, in Claude Code on that computer:
 
-- `/sofia:setup` — выберет веб-панель сама (или в Git Bash: `~/.sofia/app/bin/sofia setup --web [папка с баннерами]`);
-- `/sofia:start` — запустит Софию сейчас и при каждом входе в Windows (ярлык в папке «Автозагрузка»).
+- `/sofia:setup` picks the web panel by itself (or in Git Bash: `~/.sofia/app/bin/sofia setup --web [banner folder]`)
+- `/sofia:start` starts Sofia now and at every Windows login (a shortcut in the Startup folder)
 
-Команды (Git Bash): `~/.sofia/app/bin/sofia open` — открыть панель, `… restart` — перезапустить после обновления,
-`… uninstall` — остановить и убрать автозапуск. Другой порт: `sofia setup --web --port=8789`.
-На Mac панель тоже работает (`sofia setup --web`), а без этого Mac остаётся на Telegram, как раньше.
-**Одна София на все компьютеры:** включая её на Windows, выключите Софию на Mac (`/sofia:stop`), иначе обе возьмут
-одни и те же тикеты.
+Commands (Git Bash): `~/.sofia/app/bin/sofia open` opens the panel, `… restart` restarts Sofia after an update,
+`… uninstall` stops her and turns off start at login. For another port: `sofia setup --web --port=8789`.
+The panel also works on a Mac (`sofia setup --web`); without that, a Mac uses Telegram.
 
-## Как она работает
+**One Sofia for all computers.** Before you turn her on somewhere else, turn her off here (`/sofia:stop`), or both will
+take the same tickets.
 
-- Раз в 30 минут спрашивает MRM о тикетах на вас на двух досках, по одним правилам (список досок — `boards` в
-  `config.json`):
-  - `Design Mockups`: `Assigned` — собрать, `Rework Needed` — правки, одобрение → `Waiting Review`;
-  - `Design Production`: `Assigned` — собрать, `Sent but needs revision` — правки, одобрение → `Ready`.
-  Тикет ваш, если вы его дизайнер на доске, или если дизайнера на доске нет, а тикет назначен на вас.
-  Тот же тикет в Production — отдельный проект со своей темой («… · Production»). Если у тикета уже есть
-  демо-ссылка Flow и клиент не просит новую — обновляется эта кампания; иначе — новая с нуля.
-- В самый первый раз ничего не запускает, а присылает список с кнопками «Взять».
-- Тикеты, появившиеся позже, берёт сама: **proactive** — сразу, **RFP и тикеты без типа** —
-  только с меткой brief ready (ждёт её и берёт, когда появится).
-- Сама (авторежим, Rework Needed из MRM) держит одновременно до 4 проектов; порядок — приоритет, затем срок.
-  То, что запускаете вы — кнопка «Взять», /restart, ваше сообщение в теме — стартует сразу, без лимита.
-- На каждый тикет — своя тема в группе, она создаётся до первого сообщения о нём: ход работы раз в 10 минут, предупреждение, если
-  сессия молчит 20 минут, итог со ссылкой на Flow, вопросы агента.
-- Сообщение в теме (текст, фото, файл) уходит в ту же сессию. Кнопка «Одобрить» закрывает тикет.
-- Тикет, которого две проверки подряд нет в MRM на вас (например, вы перенесли его вручную), София
-  закрывает только у себя в журнале и пишет об этом в группе; в MRM ничего не меняет. Вернётся в MRM — продолжит.
-- **Правки к сданному тикету.** Напишите их (или приложите PDF) в теме тикета — София продолжит ту же
-  сессию и внесёт правки в ту же кампанию во Flow, пришлёт ту же ссылку с кнопкой «Одобрить»; одобрение
-  переводит тикет в `Waiting Review`. Сообщение в самой группе — она спросит кнопками, к какому тикету.
-- **Rework Needed / Sent but needs revision.** Сданный тикет, вернувшийся с правками, София берёт сама и
-  смотрит ОБА места: комментарии клиента в showcase тикета (`https://mrm.sofiapulse.com/p/<slug>`, по каждому
-  юниту — последняя реакция и что ещё не сделано) и бриф (свежий Google Doc / PDF). Правки вносит в ту же
-  кампанию. Ссылка на Flow — `demo_url` showcase, так что тикет, собранный не ею, тоже правит без вопросов;
-  спросит ссылку, только если showcase нет. Вручную: `~/.sofia/app/bin/sofia showcase <slug|url> [--since ISO]`.
-- **Сдача правок.** После правок в ту же кампанию ссылка в тикете уже есть — при одобрении София только
-  меняет статус, ссылку не добавляет и не трогает. Если MRM не даёт сменить статус (на доске у тикета нет
-  дизайнера или он другой — `not_yours`), ссылка считается сданной, а статус София просит поставить вас.
-- Если сессии падают сразу после запуска, ставит очередь на паузу и пишет об этом.
+## The team's panel on Vercel
 
-Команды боту: `/status`, `/list`, `/restart`, `/pause`, `/ready` (`/resume`), `/poll`, `/model`.
+The same projects on a website the team can open from anywhere, with sign-in. Sofia keeps running on her own computer
+and shares one Upstash Redis with the site. How to deploy and connect it: [panel/README.md](panel/README.md).
 
-`/mode` — режим: 🤖 автоматический (новые тикеты и Rework Needed София берёт сама) или ✋ ручной (она
-только сообщает о них с кнопкой и запускает то, что вы выберете); `/auto`, `/manual` — переключить сразу.
-Режим хранится в `config.json`.
+**Credits** at the top right of that panel show what the campaigns cost: one credit is $0.15 of the Claude API price
+(`credit_usd`). Everyone is unlimited unless `credit_limits` names them.
 
-`/byhand` в теме тикета (или кнопка «✋ Веду сам») — тикет ведёте вы: София его не трогает, правки из MRM
-не берёт и в MRM его не сдаёт; он виден в `/list` в разделе «✋ Ведёте вы». Написали в его теме — он снова у неё.
-Сессия, которая ничего не изменила, отвечает `manual` и тоже не попадает «на проверку».
-Остановленная по лимиту времени сессия пишет, на каком этапе была и есть ли ссылка; «продолжай» продолжает её.
+## How she works
 
-`/pause` — мягкая пауза: начатые проекты София доделывает (и пишет, когда закончит), ваши правки
-выполняет, MRM проверяет, но новые тикеты и Rework Needed не начинает до `/ready`.
+**Which tickets.** Every 30 minutes she asks MRM for your tickets on two boards (`boards` in `config.json`):
 
-**Модель координатора — `/model`.** Кнопки Fable · Opus · Sonnet · «Как в Claude Code» (модель из
-`~/.claude/settings.json`); `/model opus` — сразу. Выбор хранится в `~/.sofia/config.json` (`build_model`) и
-действует со следующего запуска: новые тикеты и следующие правки. Агенты внутри сборки (исследователь, сборщики,
-арт-директор, QA, публикатор) работают на моделях из своих описаний в banner-kit. Когда кончается лимит одной
-модели («You've hit your Fable limit»), София сразу предлагает кнопки других — выберите и отправьте `/ready`.
+| Board | Build | Revisions | When handed in |
+|---|---|---|---|
+| `Design Mockups` | `Assigned` | `Rework Needed` | `Waiting Review` |
+| `Design Production` | `Assigned` | `Sent but needs revision` | `Ready` |
+
+- A ticket is yours when you are its designer on the board, or when the board has no designer and the ticket is
+  assigned to you.
+- The same ticket in Production is a separate project (“… · Production”). If the ticket already has a Flow demo link
+  and the client does not ask for a new campaign, that campaign is updated; otherwise a new one is built.
+- The very first time she starts nothing: she sends the list with buttons to take tickets.
+- A ticket that is missing from your MRM list in two checks in a row (for example, you moved it yourself) is closed in
+  Sofia's own journal only, with a message about it. If it comes back, she carries on.
+
+**Auto and manual mode** (`/mode`, or `/auto` and `/manual`):
+
+| | 🤖 Auto (default) | ✋ Manual |
+|---|---|---|
+| New tickets | Takes proactive ones at once; RFPs and tickets with no type once they are brief ready | Sends them with a button and starts what you pick |
+| Revisions from MRM | Starts them herself | Sends them with a button |
+| A finished project | Hands it in to MRM herself | Waits for you to press “Approve”, then hands it in |
+
+If the agent has a question, Sofia sends it and waits for your answer in both modes.
+
+**How many at once.** What she starts herself is limited to 4 projects at a time (`max_parallel`), by priority, then by
+due date. What you start (a button, `/restart`, a message in a project's topic) starts at once, with no limit.
+
+**Topics.** Each project has its own topic in the Telegram group: progress every 10 minutes, a warning when the session
+has been silent for 20 minutes, the agent's questions, and the result with the Flow link. Text, photos and files you
+send there go to the same session. If you write in the group itself, she asks which ticket the message is for.
+
+**Handing in.** She adds the Flow link to the ticket's Deliverables and changes the status. After revisions to the same
+campaign she changes only the status, as the link is already there. If MRM does not let her change the status (you are
+not the ticket's designer on that board), she asks you to set it yourself.
+
+**Revisions to a delivered ticket.** Write them, or attach a PDF, in the project's topic: Sofia continues the same
+session and updates the same campaign. When MRM sends a ticket back, the session reads both the client's comments in the
+ticket's showcase (`https://mrm.sofiapulse.com/p/<slug>`) and the current brief. This also works for a ticket Sofia did
+not build: the campaign link comes from the showcase, and she asks for it only if it is not there. To see the comments
+yourself: `~/.sofia/app/bin/sofia showcase <slug|url> [--since ISO]`.
+
+**When something goes wrong.**
+
+- Sessions that fail right after starting pause the queue, and she says why.
+- A session stopped by the time limit (240 minutes) reports how far it got and whether there is a link. Write
+  “continue” and it goes on from there.
+- When the Claude usage limit is reached, she pauses. Send `/ready` once it is lifted and she resumes what was stopped.
+
+## Commands
+
+In Telegram (the web panel has buttons for the main ones):
+
+| Command | What it does |
+|---|---|
+| `/status` | What is in progress |
+| `/list` | Checks MRM and shows the work and the tickets not started yet |
+| `/poll` | Checks MRM now |
+| `/pause` | Finishes what is started and still applies your revisions, but starts no new tickets or revisions from MRM |
+| `/ready` (or `/resume`) | Goes on after a pause or the usage limit |
+| `/restart` | Builds a ticket from scratch (in its topic, or pick it from the list) |
+| `/mode`, `/auto`, `/manual` | Auto or manual mode |
+| `/model` | The coordinator's model |
+| `/byhand` | In a ticket's topic: you handle it yourself |
+| `/keys` | Shows the control buttons |
+
+**`/byhand`** (or the “I'll handle it” button): Sofia leaves the ticket alone, takes no revisions for it from MRM and does
+not hand it in. `/list` shows it under “You handle them”. Write in its topic and it is hers again.
+
+**`/model`**: Fable, Opus, Sonnet, or Claude Code's default (the model in `~/.claude/settings.json`); `/model opus` sets
+it at once. It applies from the next run. The agents inside a build (researcher, builders, art director, QA, publisher)
+use the models set in banner-kit. When the limit of one model runs out, Sofia offers the others: pick one and send
+`/ready`.
+
+## Team mode
+
+One Sofia can work the tickets of every designer. She acts in MRM as each ticket's designer, with a short-lived token
+that MRM gives for that ticket. It is off unless `team` is true and `team_secret` is set in `config.json`. Limits:
+`team_max_per_owner` (2 of one designer's projects at once, of those she starts herself) and `team_max_interactive` (4 at
+once, of those people start). Details: `plugins/sofia/app/sofia/team.py`.
 
 ## MRM Lobby v2: campaign chat (staff test)
 
@@ -123,33 +164,41 @@ Turn it on (once): connect the Redis (`sofia relay <.env file>`), put MRM's `SOF
 
 then delete the file. `sofia lobby off` turns it off. Settings: `lobby_api`, `lobby_timeout_minutes` (30).
 
-## Ограничения
+## Limitations
 
-- **Один компьютер.** Журнал взятых тикетов локальный, а бот отдаёт сообщения одному
-  получателю: две Софии возьмут один тикет дважды. Это уйдёт, когда MRM научится менять статус.
-- **Статус и ссылку в MRM София не пишет** — после одобрения она напоминает сделать это вручную.
-- **Голосовые не расшифровываются** (можно подключить свою команду: `transcribe_cmd`).
-- **Не публикуйте banner-kit, пока идут сборки:** сессии читают кит на ходу.
+- **One computer.** The journal of taken tickets is local, and a Telegram bot delivers messages to one receiver only: two
+  Sofias would build the same ticket twice.
+- **Voice messages are not transcribed** unless you set your own command (`transcribe_cmd`).
+- **Do not publish banner-kit while builds are running:** the sessions read the kit as they work.
 
-## Где что лежит
+## Where things are
 
-| Путь | Что |
+| Path | What |
 |---|---|
-| `~/.sofia/app/` | копия программы из плагина, заменяется при каждом обновлении |
-| `~/.sofia/config.json` | настройки (токен бота хранится здесь, права 600) |
-| `~/.sofia/state.json` | журнал тикетов |
-| `~/.sofia/runs/<тикет>/` | ответы сессий |
-| `~/.sofia/logs/sofia.log` | журнал самой Софии |
-| `~/.sofia/web.json` | сообщения веб-панели |
+| `~/.sofia/app/` | a copy of the program from the plugin, replaced by every update |
+| `~/.sofia/config.json` | settings (the bot token is here; only your user can read the file) |
+| `~/.sofia/state.json` | the journal of tickets |
+| `~/.sofia/runs/<ticket>/` | the sessions' answers |
+| `~/.sofia/logs/sofia.log` | Sofia's own log |
+| `~/.sofia/web.json` | the web panel's messages |
 
-Настройки в `config.json` (всё необязательно): `max_parallel` (4), `poll_minutes` (30),
-`mrm_space`, `mrm_status`, `mrm_server`, `permission_mode` (auto), `build_model`,
-`progress_minutes` (10), `stall_minutes` (20), `run_timeout_minutes` (240), `transcribe_cmd`,
-`credit_usd` (0.15 — цена одного кредита), `credit_limits` (`{"email": кредиты}`; кого нет — без лимита),
-`channel` (`telegram` / `web`; по умолчанию web на Windows, telegram на остальных), `web_port` (8788).
+Settings in `config.json`, all optional (defaults in brackets):
 
-## Разработка
+- **Work:** `mode` (auto), `max_parallel` (4), `poll_minutes` (30), `boards`, `build_model`, `permission_mode` (auto)
+- **Reports and limits, in minutes:** `progress_minutes` (10), `stall_minutes` (20), `run_timeout_minutes` (240)
+- **Connection:** `channel` (`web` on Windows, `telegram` elsewhere), `web_port` (8788), `mrm_server`, `transcribe_cmd`
+- **Credits:** `credit_usd` (0.15, the price of one credit), `credit_limits` (`{"email": credits}`; whoever is not listed
+  is unlimited)
 
-Код — в `plugins/sofia/app`. Проверка: `python3 plugins/sofia/app/tests/test_flow.py`
-(полный цикл на поддельных Telegram и Claude Code) и `python3 plugins/sofia/app/tests/test_web.py` (веб-панель). Перед публикацией поднимите `version`
-в `plugins/sofia/.claude-plugin/plugin.json`.
+All of them, with comments: `plugins/sofia/app/sofia/config.py`.
+
+## Development
+
+The code is in `plugins/sofia/app`, the Vercel panel in `panel`. Run the tests before publishing:
+
+```
+cd plugins/sofia/app && python3 -m unittest discover -s tests
+```
+
+They run the full cycle against a fake Telegram and a fake Claude Code. Then raise `version` in
+`plugins/sofia/.claude-plugin/plugin.json`. A push to `main` also deploys the Vercel panel.
