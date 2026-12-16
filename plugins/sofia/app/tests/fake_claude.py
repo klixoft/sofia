@@ -44,13 +44,13 @@ elif "BROKEN" in prompt:
     sys.exit(1)
 elif "STALLS" in prompt and "--resume" not in args:
     print(json.dumps({"type": "result", "is_error": False,
-                      "result": "Идёт загрузка во Flow — жду отчёт публикатора со ссылкой."}))
+                      "result": "Uploading to Flow: waiting for the publisher to report the link."}))
 elif "--resume" in args:
     print(json.dumps({"type": "result", "is_error": False, "session_id": args[args.index("--resume") + 1],
-                      "result": "Исправила заголовок.\nSOFIA_STATUS: done\nSOFIA_LINK: https://flow.example/c/1"}))
+                      "result": "Fixed the headline.\nSOFIA_STATUS: done\nSOFIA_LINK: https://flow.example/c/1"}))
 elif "ASKS" in prompt:
     print(json.dumps({"type": "result", "is_error": False,
-                      "result": "Какое видео использовать?\nSOFIA_STATUS: question"}))
+                      "result": "Which video should I use?\nSOFIA_STATUS: question"}))
 else:
     print(json.dumps({"type": "result", "is_error": False,
-                      "result": "Кампания готова. Заглушка: видео.\nSOFIA_STATUS: done\nSOFIA_LINK: https://flow.example/c/1"}))
+                      "result": "The campaign is ready. Stand-in: the video.\nSOFIA_STATUS: done\nSOFIA_LINK: https://flow.example/c/1"}))

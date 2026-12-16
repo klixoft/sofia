@@ -69,7 +69,7 @@ class WebPanelTest(unittest.TestCase):
         self.assertTrue(s["alive"])
         self.assertEqual({t["id"]: t["brief"] for t in s["tickets"]}, {"pro": "proactive", "rfp": "notready", "rdy": "ready"})
         self.assertEqual({t["group"] for t in s["tickets"]}, {"new"})
-        self.assertTrue(any("Какие взять в работу" in m["text"] for m in s["feed"]))   # the bot's offer, in the panel
+        self.assertTrue(any("Which should I take" in m["text"] for m in s["feed"]))   # the bot's offer, in the panel
         # pause / resume / mode / model: the bot's own commands
         self.post("/api/command", {"cmd": "/pause"})
         self.wait(lambda s: s["paused"] and s["paused_by"] == "user")
@@ -80,16 +80,18 @@ class WebPanelTest(unittest.TestCase):
         self.post("/api/command", {"cmd": "/auto"})
         self.wait(lambda s: s["mode"] == "auto")
         note = self.post("/api/press", {"data": "md:opus"})["note"]
-        self.assertEqual(note, "Модель: Opus")
+        self.assertEqual(note, "Model: Opus")
         self.wait(lambda s: s["model"] == "opus")
+        self.post("/api/command", {"cmd": "/manual"})   # a finished project waits for Approve only in manual mode
+        self.wait(lambda s: s["mode"] == "manual")
         # take one by its card: built, then on review with the Flow link and an approve action
         take = next(a for a in self.card(s, "pro")["actions"] if a["data"].startswith("take:"))
-        self.assertEqual(self.post("/api/press", {"data": take["data"]})["note"], "Запускаю: Pro Brand")
+        self.assertEqual(self.post("/api/press", {"data": take["data"]})["note"], "Starting: Pro Brand")
         s = self.wait(lambda s: self.card(s, "pro")["state"] == "review", ticket="pro")
         pro = self.card(s, "pro")
         self.assertEqual(pro["link"], "https://flow.example/c/1")
         self.assertEqual(s["selected"]["id"], "pro")
-        self.assertTrue(any("Кампания готова" in m["text"] for m in s["feed"]))   # its own feed
+        self.assertTrue(any("The campaign is ready" in m["text"] for m in s["feed"]))   # its own feed
         approve = [b for m in s["feed"] for row in m["buttons"] for b in row if b["callback_data"] == "ap:pro"]
         self.assertTrue(approve)
         # the user writes revisions with a file in the ticket's feed: the session gets both
@@ -105,7 +107,7 @@ class WebPanelTest(unittest.TestCase):
         self.assertIn("notes.pdf", prompt)
         # approve from the card: hand-in to MRM
         msg = next(m for m in reversed(s["feed"]) if any(b["callback_data"] == "ap:pro" for r in m["buttons"] for b in r))
-        self.assertEqual(self.post("/api/press", {"data": "ap:pro", "message_id": msg["id"]})["note"], "Одобрено")
+        self.assertEqual(self.post("/api/press", {"data": "ap:pro", "message_id": msg["id"]})["note"], "Approved")
         s = self.wait(lambda s: self.card(s, "pro")["state"] == "approved", ticket="pro")
         pressed = next(m for m in s["feed"] if m["id"] == msg["id"])
         self.assertEqual(pressed["buttons"], [])   # as in Telegram: the pressed message loses its buttons
@@ -132,7 +134,7 @@ class WebPanelTest(unittest.TestCase):
         from sofia import web
         self.wait(lambda s: len(s["tickets"]) == 3)
         again = web.WebChannel(None)
-        self.assertTrue(any("Какие взять в работу" in m["text"] for m in again.feed()))
+        self.assertTrue(any("Which should I take" in m["text"] for m in again.feed()))
 
 
 if __name__ == "__main__":

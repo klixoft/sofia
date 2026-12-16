@@ -1,5 +1,5 @@
 """End-to-end test of Sofia against a fake Telegram server and a fake Claude Code."""
-import json, os, sys, tempfile, threading, time, unittest
+import json, os, re, sys, tempfile, threading, time, unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -83,6 +83,21 @@ class FlowTest(unittest.TestCase):
         for t in self.sofia.state["tickets"].values():
             t["state"] = "queued"
 
+    def mode(self, mode):
+        """auto (as Sofia starts): a finished project is handed in to MRM by itself; manual: it waits for Approve"""
+        self.sofia.cfg["mode"] = mode
+
+    def finished(self, tid):
+        """The ticket's build or revisions are done: on review in manual mode, handed in to MRM in auto mode."""
+        if self.sofia.manual():
+            return self.state(tid) == "review"
+        return self.state(tid) == "approved" and bool(self.sofia.state["tickets"][tid].get("handed_in"))
+
+    def tearDown(self):
+        # the user 2026-12-08: Sofia writes only in English (what the user himself wrote may be in Russian)
+        russian = [m["text"] for m in self.fake.sent() if re.search("[а-яё]", m["text"], re.I)]
+        self.assertEqual(russian, [])
+
     def claude_calls(self):
         try:
             return [json.loads(l) for l in open(os.environ["FAKE_CLAUDE_LOG"])]
@@ -103,7 +118,8 @@ class FlowTest(unittest.TestCase):
         self.fake.push(callback_query={"id": "c0", "from": {"id": 999}, "data": "takeall", "message": {"message_id": 1}})
         self.sofia.tick(tg_timeout=0)
         self.assertEqual(self.state("t-high"), "backlog")
-        # take all: high priority goes first
+        # take all: high priority goes first (manual mode: each one waits for Approve)
+        self.mode("manual")
         self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "takeall", "message": {"message_id": 1}})
         self.spin(lambda: self.state("t-high") == "review")
         builds = [c for c in self.claude_calls() if "--json-schema" not in c["args"]]
@@ -140,46 +156,60 @@ class FlowTest(unittest.TestCase):
         self.assertIn("url='https://flow.example/c/1'", handin[0][1])
         self.assertIn("status='Waiting Review'", handin[0][1])
         self.assertIn("mcp__claude_ai_MRM__set_status", handin[0])
-        self.assertIn("В MRM готово", self.fake.sent()[-1]["text"])
+        self.assertIn("Done in MRM", self.fake.sent()[-1]["text"])
         # MRM refuses the move: Sofia says why and offers to try again
         os.environ["FAKE_HANDIN"] = "REFUSED"
         self.addCleanup(os.environ.pop, "FAKE_HANDIN", None)
         low = tickets["t-low"]
         self.fake.push(callback_query={"id": "c3", "from": {"id": USER}, "data": "ap:t-low", "message": {"message_id": 3}})
-        self.spin(lambda: any("Не получилось отметить в MRM" in m["text"] for m in self.fake.sent()))
-        refused = [m for m in self.fake.sent() if "Не получилось отметить в MRM" in m["text"]][-1]
+        self.spin(lambda: any("Could not update MRM" in m["text"] for m in self.fake.sent()))
+        refused = [m for m in self.fake.sent() if "Could not update MRM" in m["text"]][-1]
         self.assertIn("checklist: add GIFs first", refused["text"])
         self.assertEqual(refused["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "ap:t-low")
         self.assertFalse(low.get("handed_in"))
         os.environ.pop("FAKE_HANDIN")
-        # a ticket that appears later starts by itself
+        # auto mode: a ticket that appears later starts by itself, and its question waits for the user
+        self.mode("auto")
         self.set_tickets([{"ticket_id": "t-new", "title": "New ASKS Brand", "priority": "medium", "reason": "proactive"}])
         self.fake.push(message={"message_id": 502, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/poll"})
         self.spin(lambda: "t-new" in tickets and self.state("t-new") == "question")
         asked = [m for m in self.fake.sent() if m.get("message_thread_id") == tickets["t-new"]["thread_id"]][-1]["text"]
-        self.assertIn("Какое видео", asked)
-        self.assertIn("Ссылки на Flow пока нет", asked)     # a question always says where the link stands
+        self.assertIn("Which video", asked)
+        self.assertIn("No Flow link yet", asked)     # a question always says where the link stands
         # state survives a restart
         from sofia import config
         self.assertEqual(config.load_state()["tickets"]["t-high"]["state"], "approved")
+
+    def test_auto_mode_hands_a_finished_project_in_by_itself(self):
+        # the user 2026-12-08: the link into Deliverables and the status, with no Approve button
+        self.set_tickets([{"ticket_id": "au", "title": "Auto Brand"}])
+        self.spin(lambda: "au" in self.sofia.state["tickets"])
+        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:au", "message": {"message_id": 1}})
+        self.spin(lambda: self.finished("au"))
+        self.assertEqual(self.state("au"), "approved")
+        handin = [c["args"][1] for c in self.claude_calls() if "add_demo_link" in c["args"][1]]
+        self.assertEqual(len(handin), 1)
+        self.assertIn("url='https://flow.example/c/1'", handin[0])
+        self.assertTrue(any("Auto mode: handing it in to MRM" in m["text"] for m in self.fake.sent()))
+        self.assertFalse(any("ap:au" in json.dumps(m.get("reply_markup") or {}) for m in self.fake.sent()))
 
     def test_a_session_that_stops_midway_is_continued(self):
         """No SOFIA_STATUS line and no link = the session stopped in the middle: Sofia resumes it herself."""
         self.set_tickets([{"ticket_id": "st", "title": "STALLS Brand"}])
         self.spin(lambda: "st" in self.sofia.state["tickets"])
         self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:st", "message": {"message_id": 1}})
-        self.spin(lambda: self.state("st") == "review")
+        self.spin(lambda: self.finished("st"))
         t = self.sofia.state["tickets"]["st"]
         self.assertEqual(t["link"], "https://flow.example/c/1")
         nudges = [c for c in self.claude_calls() if "--resume" in c["args"] and "Sofia (automatic" in c["args"][1]]
         self.assertEqual(len(nudges), 1)
-        self.assertFalse(any("жду отчёт публикатора" in m["text"] for m in self.fake.sent()))
+        self.assertFalse(any("waiting for the publisher" in m["text"] for m in self.fake.sent()))
 
     def test_restart_builds_a_taken_ticket_from_scratch(self):
         self.set_tickets([{"ticket_id": "r", "title": "Again Brand"}])
         self.spin(lambda: "r" in self.sofia.state["tickets"])
         self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:r", "message": {"message_id": 1}})
-        self.spin(lambda: self.state("r") == "review")
+        self.spin(lambda: self.finished("r"))
         t = self.sofia.state["tickets"]["r"]
         first_session, topic = t["session_id"], t["thread_id"]
         # /restart outside a topic offers the taken tickets
@@ -190,14 +220,14 @@ class FlowTest(unittest.TestCase):
         self.sofia.state["paused"], self.sofia.state["paused_by"] = True, "user"
         self.fake.push(message={"message_id": 701, "chat": {"id": CHAT}, "from": {"id": USER},
                                 "message_thread_id": topic, "text": "/restart"})
-        self.spin(lambda: t.get("runs") == 2 and self.state("r") == "review")
+        self.spin(lambda: t.get("runs") == 2 and self.finished("r"))
         builds = [c["args"] for c in self.claude_calls() if "--json-schema" not in c["args"]]
         self.assertEqual(len(builds), 2)
         self.assertNotIn("--resume", builds[1])
         self.assertIn("/banner-kit:banner-brief MRM ticket", builds[1][1])
         self.assertNotEqual(t["session_id"], first_session)
         self.assertEqual(t["thread_id"], topic)
-        self.assertTrue(any("Запускаю с нуля" in m["text"] for m in self.fake.sent()))
+        self.assertTrue(any("Starting from scratch" in m["text"] for m in self.fake.sent()))
 
     def test_model_is_picked_in_telegram(self):
         """/model: buttons → the coordinator's model, saved in config.json, passed to the next build as --model"""
@@ -209,7 +239,7 @@ class FlowTest(unittest.TestCase):
         offer = self.fake.sent()[-1]
         datas = [r[0]["callback_data"] for r in offer["reply_markup"]["inline_keyboard"]]
         self.assertEqual(datas, ["md:fable", "md:opus", "md:sonnet", "md:default"])
-        self.assertIn("Модель координатора сейчас: Как в Claude Code", offer["text"])
+        self.assertIn("Coordinator model now: Claude Code default", offer["text"])
         # a stranger cannot change it
         self.fake.push(callback_query={"id": "c0", "from": {"id": 999}, "data": "md:sonnet", "message": {"message_id": 1}})
         self.sofia.tick(tg_timeout=0)
@@ -218,9 +248,9 @@ class FlowTest(unittest.TestCase):
         self.sofia.tick(tg_timeout=0)
         self.assertEqual(self.sofia.cfg["build_model"], "opus")
         self.assertEqual(config.load_config()["build_model"], "opus")          # survives a restart
-        self.assertIn("Координатор теперь: Opus", self.fake.sent()[-1]["text"])
+        self.assertIn("Coordinator is now: Opus", self.fake.sent()[-1]["text"])
         self.fake.push(callback_query={"id": "c2", "from": {"id": USER}, "data": "take:m", "message": {"message_id": 1}})
-        self.spin(lambda: self.state("m") == "review")
+        self.spin(lambda: self.finished("m"))
         build = [c["args"] for c in self.claude_calls() if "--json-schema" not in c["args"]][0]
         self.assertEqual(build[build.index("--model") + 1], "opus")
         # /model sonnet sets it at once; /status names it; "default" drops the flag
@@ -229,10 +259,10 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(self.sofia.cfg["build_model"], "sonnet")
         self.fake.push(message={"message_id": 802, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/status"})
         self.sofia.tick(tg_timeout=0)
-        self.assertIn("Модель координатора: Sonnet", self.fake.sent()[-1]["text"])
+        self.assertIn("Coordinator model: Sonnet", self.fake.sent()[-1]["text"])
         self.fake.push(message={"message_id": 803, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/model gpt"})
         self.sofia.tick(tg_timeout=0)
-        self.assertIn("Не знаю модель", self.fake.sent()[-1]["text"])
+        self.assertIn("I do not know the model", self.fake.sent()[-1]["text"])
         self.assertEqual(self.sofia.cfg["build_model"], "sonnet")
         self.fake.push(callback_query={"id": "c3", "from": {"id": USER}, "data": "md:default", "message": {"message_id": 2}})
         self.sofia.tick(tg_timeout=0)
@@ -242,26 +272,26 @@ class FlowTest(unittest.TestCase):
     def test_a_one_model_limit_offers_the_other_models(self):
         self.sofia.trip("You've hit your Fable limit · resets Nov 24 at 11pm. Switch to another model", limit=True)
         msg = self.fake.sent()[-1]
-        self.assertIn("лимит одной модели (Fable)", msg["text"])
+        self.assertIn("the limit of one model (Fable)", msg["text"])
         self.assertEqual(msg["reply_markup"]["inline_keyboard"][1][0]["callback_data"], "md:opus")
         self.sofia.state["paused"] = False
         self.sofia.trip("You've hit your weekly limit · resets Nov 23 at 10pm", limit=True)
         msg = self.fake.sent()[-1]
-        self.assertNotIn("лимит одной модели", msg["text"])
+        self.assertNotIn("the limit of one model", msg["text"])
         self.assertNotIn("reply_markup", msg)
 
     def test_ticket_taken_by_button_starts_on_pause(self):
         self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
         self.sofia.state["paused"], self.sofia.state["paused_by"] = True, "user"
         self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:t-low", "message": {"message_id": 1}})
-        self.spin(lambda: self.state("t-low") == "review")
+        self.spin(lambda: self.finished("t-low"))
         self.assertEqual(self.state("t-high"), "backlog")   # the rest still waits for /resume
         self.assertTrue(self.sofia.state["paused"])
 
     def test_list_checks_mrm_first(self):
         self.spin(lambda: len(self.sofia.state["tickets"]) == 2)
         polls = lambda: len([c for c in self.claude_calls() if "list_tickets" in c["args"][1]])
-        lists = lambda: [m for m in self.fake.sent() if "Не запущены" in m["text"]]
+        lists = lambda: [m for m in self.fake.sent() if "Not started" in m["text"]]
         # MRM changed since Sofia looked: one ticket left Assigned
         self.sofia.state["last_poll_ok"] = time.time() - 600
         self.set_tickets([{"ticket_id": "t-high", "title": "High Brand", "priority": "high"}])
@@ -269,17 +299,17 @@ class FlowTest(unittest.TestCase):
         self.fake.push(message={"message_id": 950, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/list"})
         self.spin(lambda: lists())
         self.assertEqual(polls(), before + 1)
-        self.assertIn("Не запущены (1), MRM проверен в", lists()[-1]["text"])
+        self.assertIn("Not started (1), MRM checked at", lists()[-1]["text"])
         self.assertNotIn("Low Brand", lists()[-1]["text"])
-        self.assertIn("▶ Работаю · режим", lists()[-1]["text"])          # one message: work + tickets
-        self.assertTrue(any("Обновляю из MRM" in m["text"] for m in self.fake.sent()))
+        self.assertIn("▶ Running · mode", lists()[-1]["text"])          # one message: work + tickets
+        self.assertTrue(any("Refreshing from MRM" in m["text"] for m in self.fake.sent()))
         # asked again right away: answers at once, MRM is not asked twice
         self.fake.push(message={"message_id": 951, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/list"})
         self.spin(lambda: len(lists()) == 2)
         self.assertEqual(polls(), before + 1)
 
     def test_telegram_outage_is_reported_only_when_asked(self):
-        lost = lambda: [m for m in self.fake.sent() if "Связь с Telegram пропадала" in m["text"]]
+        lost = lambda: [m for m in self.fake.sent() if "The connection to Telegram was down" in m["text"]]
         self.sofia.tg_down_since = time.time() - 900        # e.g. the computer slept
         self.sofia.tick(tg_timeout=0)
         self.assertEqual(lost(), [])                        # off by default
@@ -296,14 +326,14 @@ class FlowTest(unittest.TestCase):
         self.sofia.schedule = boom
         for _ in range(3):
             self.sofia.tick(tg_timeout=0)
-        alerts = [m["text"] for m in self.fake.sent() if "Внутренняя ошибка" in m["text"]]
+        alerts = [m["text"] for m in self.fake.sent() if "Internal error" in m["text"]]
         self.assertEqual(len(alerts), 1)
         self.assertIn("disk full", alerts[0])
         # a message that cannot be handled is reported too
         self.sofia.on_command = lambda *a: 1 / 0
         self.fake.push(message={"message_id": 800, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/status"})
         self.sofia.tick(tg_timeout=0)
-        self.assertTrue(any("Не смогла обработать" in m["text"] for m in self.fake.sent()))
+        self.assertTrue(any("Could not handle" in m["text"] for m in self.fake.sent()))
         # an MRM request that never answers is stopped and reported
         import subprocess
         from sofia import daemon
@@ -311,7 +341,7 @@ class FlowTest(unittest.TestCase):
         self.sofia.helper_since["poll"] = time.time() - daemon.HELPER_TIMEOUT - 1
         self.sofia.tick(tg_timeout=0)
         self.assertNotIn("poll", self.sofia.procs)
-        self.assertTrue(any("Не получилось проверить MRM" in m["text"] for m in self.fake.sent()))
+        self.assertTrue(any("Could not check MRM" in m["text"] for m in self.fake.sent()))
 
     def test_broken_setup_pauses_queue(self):
         self.set_tickets([{"ticket_id": "a", "title": "BROKEN one"}, {"ticket_id": "b", "title": "BROKEN two"}])
@@ -321,7 +351,7 @@ class FlowTest(unittest.TestCase):
         for _ in range(5):
             self.sofia.tick(tg_timeout=0)
         self.assertEqual(sorted(t["state"] for t in self.sofia.state["tickets"].values()), ["failed", "queued"])
-        self.assertTrue(any("Останавливаю очередь" in m["text"] for m in self.fake.sent()))
+        self.assertTrue(any("Stopping the queue" in m["text"] for m in self.fake.sent()))
 
     def test_usage_limit_stops_the_rest_until_ready(self):
         self.set_tickets([{"ticket_id": "a", "title": "LIMITED one"}, {"ticket_id": "b", "title": "Second"},
@@ -332,7 +362,7 @@ class FlowTest(unittest.TestCase):
         for _ in range(5):
             self.sofia.tick(tg_timeout=0)
         self.assertEqual([self.state(k) for k in "abc"], ["failed", "queued", "queued"])   # the rest wait
-        alerts = [m["text"] for m in self.fake.sent() if "Лимит Claude исчерпан" in m["text"]]
+        alerts = [m["text"] for m in self.fake.sent() if "Claude usage limit reached" in m["text"]]
         self.assertEqual(len(alerts), 1)
         self.assertIn("weekly limit", alerts[0])
         self.assertIn("/ready", alerts[0])
@@ -340,13 +370,13 @@ class FlowTest(unittest.TestCase):
         self.sofia.restart(self.sofia.state["tickets"]["c"])
         self.spin(lambda: self.state("c") == "failed")
         self.assertEqual(self.state("b"), "queued")
-        self.assertEqual(len([m for m in self.fake.sent() if "Лимит Claude исчерпан" in m["text"]]), 1)
+        self.assertEqual(len([m for m in self.fake.sent() if "Claude usage limit reached" in m["text"]]), 1)
         # limits renewed, /ready: the stopped ones and the queue go on
         open(os.environ["FAKE_CLAUDE_LOG"] + ".limit-lifted", "w").close()
         self.fake.push(message={"message_id": 900, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/ready"})
-        self.spin(lambda: [self.state(k) for k in "abc"] == ["review"] * 3)
+        self.spin(lambda: all(self.finished(k) for k in "abc"))
         self.assertFalse(self.sofia.state["paused"])
-        self.assertTrue(any("остановленные лимитом: 2" in m["text"] for m in self.fake.sent()))
+        self.assertTrue(any("stopped by the limit: 2" in m["text"] for m in self.fake.sent()))
 
     def test_what_the_user_starts_has_no_limit_and_every_project_has_its_topic(self):
         # the user 2026-12-04: the limit is for Sofia's own picks; «сколько я запускаю — столько и работает»
@@ -358,10 +388,8 @@ class FlowTest(unittest.TestCase):
         self.assertEqual([self.state(k) for k in "abc"], ["running"] * 3)   # max_parallel is 1
         threads = [tickets[k].get("thread_id") for k in "abc"]
         self.assertEqual(len(set(threads) - {None}), 3)
-        self.assertFalse([m for m in self.fake.sent() if "В очереди" in m["text"]])
-        for m in self.fake.sent():   # nothing about a project in the group itself
-            if "STALLS" in m["text"] and "Взяла в работу" in m["text"]:
-                self.assertIn(m.get("message_thread_id"), threads)
+        taken = [m for m in self.fake.sent() if m["text"].startswith("Taken: STALLS")]
+        self.assertEqual(sorted(m.get("message_thread_id") for m in taken), sorted(threads))   # none in the group itself
 
     def test_sofias_own_picks_keep_the_limit(self):
         tickets = self.sofia.state["tickets"]
@@ -376,13 +404,13 @@ class FlowTest(unittest.TestCase):
         self.spin(lambda: len(tickets) == 2)
         t = tickets["t-low"]
         t.update(root_message=55, link="https://flow.example/c/9", state="review", built=True)   # as 0.1.43 left it
-        self.sofia.say("Готово.", t)
+        self.sofia.say("Done.", t)
         self.assertTrue(t.get("thread_id"))
         self.assertEqual(self.sofia.state["threads"][str(t["thread_id"])], "t-low")
         mine = [m for m in self.fake.sent() if m.get("message_thread_id") == t["thread_id"]]
-        self.assertIn("Это тема проекта", mine[0]["text"])
+        self.assertIn("This is the topic of project", mine[0]["text"])
         self.assertIn("https://flow.example/c/9", mine[0]["text"])
-        self.assertEqual(mine[-1]["text"], "Готово.")
+        self.assertEqual(mine[-1]["text"], "Done.")
         self.assertIsNone(mine[-1].get("reply_to_message_id"))
 
     def test_a_pressed_button_leaves_the_other_buttons(self):
@@ -401,10 +429,11 @@ class FlowTest(unittest.TestCase):
 
     def test_group_without_topics_uses_replies(self):
         self.fake.forum = False
+        self.mode("manual")
         self.set_tickets([{"ticket_id": "x", "title": "Plain"}])
         self.spin(lambda: "x" in self.sofia.state["tickets"])
         self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:x", "message": {"message_id": 1}})
-        self.spin(lambda: self.state("x") == "review")
+        self.spin(lambda: self.finished("x"))
         last = self.fake.sent()[-1]
         self.fake.push(message={"message_id": 600, "chat": {"id": CHAT}, "from": {"id": USER},
                                 "reply_to_message": {"message_id": self.fake.next_id}, "text": "правка"})
@@ -421,19 +450,19 @@ class RulesTest(FlowTest):
                 {"ticket_id": "rdy", "title": "Ready Brand", "reason": "rfp", "am_brief_ready": True}]
         self.set_tickets(rows)
         self.sofia.state["last_poll"] = 0
-        self.spin(lambda: "pro" in tickets and self.state("pro") == "review" and self.state("rdy") == "review")
+        self.spin(lambda: "pro" in tickets and self.finished("pro") and self.finished("rdy"))
         self.assertEqual(self.state("rfp"), "hold")
         self.assertEqual(self.state("t-high"), "backlog")   # the first-run list stays manual
         self.assertFalse(tickets["t-high"]["listed"])
-        self.assertTrue(any("ждут brief ready" in m["text"] and "Rfp Brand" in m["text"] for m in self.fake.sent()))
+        self.assertTrue(any("waiting for brief ready" in m["text"] and "Rfp Brand" in m["text"] for m in self.fake.sent()))
         text, buttons = self.sofia.list_text()
-        self.assertIn("⏳ RFP · бриф не готов — Rfp Brand", text)
+        self.assertIn("⏳ RFP · brief not ready — Rfp Brand", text)
         self.assertNotIn("High Brand", text)                # no longer Assigned in MRM
         rows[1]["am_brief_ready"] = True                    # the AM approves the brief
         self.set_tickets(rows)
         self.sofia.state["last_poll"] = 0
-        self.spin(lambda: self.state("rfp") == "review")
-        self.assertTrue(any("Бриф готов" in m["text"] for m in self.fake.sent()))
+        self.spin(lambda: self.finished("rfp"))
+        self.assertTrue(any("Brief ready" in m["text"] for m in self.fake.sent()))
 
     def test_ticket_gone_from_mrm_is_closed_here_and_comes_back(self):
         tickets = self.sofia.state["tickets"]
@@ -452,7 +481,7 @@ class RulesTest(FlowTest):
         poll(low)
         self.assertEqual(self.state("t-high"), "closed")
         self.assertEqual(self.state("t-low"), "backlog")
-        self.assertTrue(any("Закрыла у себя" in m["text"] and "High Brand" in m["text"] for m in self.fake.sent()))
+        self.assertTrue(any("Closed on my side" in m["text"] and "High Brand" in m["text"] for m in self.fake.sent()))
         self.assertNotIn("set_status", open(os.environ["FAKE_CLAUDE_LOG"]).read())   # MRM untouched
         poll(low + [{"ticket_id": "t-high", "title": "High Brand"}])
         self.assertEqual(self.state("t-high"), "review")    # back where it was
@@ -470,11 +499,13 @@ class RevisionTest(FlowTest):
         self.addCleanup(setattr, runner, "transcript_path", self._tp)
         tickets = self.sofia.state["tickets"]
         self.spin(lambda: len(tickets) == 2)
+        self.mode("manual")
         self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:t-high", "message": {"message_id": 1}})
         self.spin(lambda: self.state("t-high") == "review")
         self.fake.push(callback_query={"id": "c2", "from": {"id": USER}, "data": "ap:t-high", "message": {"message_id": 2}})
         self.spin(lambda: tickets["t-high"].get("handed_in"))
         self.high = tickets["t-high"]
+        self.mode("auto")
 
     def runs(self):
         return [c["args"] for c in self.claude_calls() if "--json-schema" not in c["args"]]
@@ -494,6 +525,7 @@ class RevisionTest(FlowTest):
         self.assertEqual(self.state("t-high"), "closed")
 
     def test_revisions_by_hand_after_the_ticket_was_closed(self):
+        self.mode("manual")
         self.high.update(state="closed", closed_from="approved")   # left MRM's Assigned list
         n = len(self.runs())
         self.fake.push(message={"message_id": 600, "chat": {"id": CHAT}, "from": {"id": USER},
@@ -505,7 +537,7 @@ class RevisionTest(FlowTest):
         self.assertIn("after delivery", run[1])
         self.assertIn("https://flow.example/c/1", run[1])
         self.assertIn("логотип крупнее", run[1])
-        self.assertTrue(any("Приняла правки" in m["text"] for m in self.fake.sent()))
+        self.assertTrue(any("Got your revisions" in m["text"] for m in self.fake.sent()))
         last = self.fake.sent()[-1]
         self.assertEqual(last["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "ap:t-high")
         self.poll([]) ; self.poll([]) ; self.poll([{"ticket_id": "x", "title": "X"}])
@@ -517,7 +549,7 @@ class RevisionTest(FlowTest):
         last = [c["args"] for c in self.claude_calls() if "set_status" in c["args"][1]][-1]
         self.assertIn("Do NOT add or change any link", last[1])
         self.assertNotIn("mcp__claude_ai_MRM__add_demo_link", last)
-        self.spin(lambda: any("ссылку не трогала" in m["text"] for m in self.fake.sent()))
+        self.spin(lambda: any("link untouched" in m["text"] for m in self.fake.sent()))
         handin = [c["args"] for c in self.claude_calls() if "add_demo_link" in c["args"][1]][-1]
         self.assertIn("status='Waiting Review'", handin[1])
         self.assertFalse(self.high.get("revision"))
@@ -527,36 +559,37 @@ class RevisionTest(FlowTest):
         self.fake.push(message={"message_id": 601, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "Правки по High"})
         self.sofia.tick(tg_timeout=0)
         ask = self.fake.sent()[-1]
-        self.assertIn("К какому тикету", ask["text"])
+        self.assertIn("Which ticket is this message for", ask["text"])
         self.assertEqual(ask["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "rv:t-high")
         self.fake.push(callback_query={"id": "c4", "from": {"id": USER}, "data": "rv:t-high", "message": {"message_id": 9}})
-        self.spin(lambda: len(self.runs()) > n and self.state("t-high") == "review")
+        self.spin(lambda: len(self.runs()) > n and self.finished("t-high"))
         self.assertIn("Правки по High", self.runs()[-1][1])
         self.assertIn("already delivered", self.runs()[-1][1])
 
     def test_rework_needed_in_mrm_starts_revisions_from_the_brief(self):
         n = len(self.runs())
+        os.environ["FAKE_HANDIN"] = "REFUSED"               # MRM does not move the ticket: it stays in Rework Needed
+        self.addCleanup(os.environ.pop, "FAKE_HANDIN", None)
         self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
-        self.spin(lambda: len(self.runs()) > n and self.state("t-high") == "review")
+        self.spin(lambda: any("Could not update MRM" in m["text"] for m in self.fake.sent()))
         run = self.runs()[-1]
         self.assertIn("--resume", run)
         self.assertIn("back in Rework Needed", run[1])
         self.assertIn("mrm-ticket.md § Revisions", run[1])
         self.assertIn("delivered campaign https://flow.example/c/1", run[1])
-        self.assertTrue(any("вернулся в Rework Needed" in m["text"] for m in self.fake.sent()))
-        poll = [c["args"] for c in self.claude_calls() if "--json-schema" in c["args"]][-1][1]
+        self.assertTrue(any("came back to Rework Needed" in m["text"] for m in self.fake.sent()))
+        poll = [c["args"] for c in self.claude_calls() if "list_tickets" in c["args"][1]][-1][1]
         self.assertIn("status='Rework Needed'", poll)
         self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
         self.assertEqual(len(self.runs()), n + 1)          # still in Rework: not started twice
+        os.environ.pop("FAKE_HANDIN")
         self.fake.push(callback_query={"id": "c5", "from": {"id": USER}, "data": "ap:t-high", "message": {"message_id": 5}})
-        self.spin(lambda: len([c for c in self.claude_calls() if "set_status" in c["args"][1]]) == 2)
+        self.spin(lambda: self.finished("t-high"))          # «Retry in MRM»: handed in
         self.poll([{"ticket_id": "x", "title": "X"}])        # now in Waiting Review
         self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
         self.spin(lambda: len(self.runs()) == n + 2)       # a second round of revisions starts again
         # BRP 2026-11-26: handed in, then an EMPTY MRM answer, then Rework Needed again: a third round
-        self.spin(lambda: self.state("t-high") == "review")
-        self.fake.push(callback_query={"id": "c6", "from": {"id": USER}, "data": "ap:t-high", "message": {"message_id": 6}})
-        self.spin(lambda: self.high.get("handed_in") and not self.high.get("in_rework"))
+        self.spin(lambda: self.finished("t-high") and not self.high.get("in_rework"))
         self.poll([])                                      # nothing on you (an empty answer is not trusted)
         self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
         self.spin(lambda: len(self.runs()) == n + 3)
@@ -566,7 +599,7 @@ class RevisionTest(FlowTest):
         runner.transcript_path = lambda sid: None
         old = self.high["session_id"]
         self.poll([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
-        self.spin(lambda: self.state("t-high") == "review" and self.high["session_id"] != old)
+        self.spin(lambda: self.finished("t-high") and self.high["session_id"] != old)
         run = self.runs()[-1]
         self.assertNotIn("--resume", run)
         self.assertIn("Revisions for an existing project", run[1])
@@ -575,8 +608,7 @@ class RevisionTest(FlowTest):
         # LinkedIn - Klever 2026-11-24: built by hand, back with the client's comments on the showcase
         n = len(self.runs())
         self.poll([{"ticket_id": "t-old", "title": "Old Brand", "mrm_status": "Rework Needed"}])
-        t = self.sofia.state["tickets"]["t-old"]
-        self.spin(lambda: len(self.runs()) > n and t["state"] == "review")
+        self.spin(lambda: len(self.runs()) > n and self.finished("t-old"))
         run = self.runs()[-1][1]
         self.assertIn("Revisions for an existing project", run)
         # Sofia only relays (2026-11-30): HOW to find the revisions is banner-kit's mrm-ticket.md
@@ -584,7 +616,7 @@ class RevisionTest(FlowTest):
         self.assertIn("Rework Needed", run)
         self.assertEqual(run.count("MRM ticket "), 1)       # the rework prompt once, not twice
         self.assertNotIn("(The ticket came back from MRM", run)
-        self.assertFalse(any("ссылки на кампанию" in m["text"] for m in self.fake.sent()))
+        self.assertFalse(any("No Flow link" in m["text"] for m in self.fake.sent()))
 
 
 
@@ -602,9 +634,9 @@ class SoftPauseTest(FlowTest):
         self.fake.push(message={"message_id": 700, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/pause"})
         self.sofia.tick(tg_timeout=0)
         said = [m["text"] for m in self.fake.sent()]
-        self.assertTrue(any("Доделываю начатое (1): High Brand" in x for x in said))
-        self.spin(lambda: self.state("t-high") == "review")            # the started one is finished
-        self.spin(lambda: any("Начатое доделала" in m["text"] for m in self.fake.sent()))
+        self.assertTrue(any("Finishing what is started (1): High Brand" in x for x in said))
+        self.spin(lambda: self.finished("t-high"))            # the started one is finished
+        self.spin(lambda: any("Started work is finished" in m["text"] for m in self.fake.sent()))
         # MRM is still read; a new proactive ticket and a Rework Needed one wait for /ready
         self.sofia.state["tickets"]["t-high"]["state"] = "approved"
         self.set_tickets([{"ticket_id": "t-pro", "title": "Pro Brand", "reason": "proactive"},
@@ -618,10 +650,10 @@ class SoftPauseTest(FlowTest):
         # the user's own revisions run even on pause
         self.fake.push(message={"message_id": 701, "chat": {"id": CHAT}, "from": {"id": USER},
                                 "message_thread_id": tickets["t-high"]["thread_id"], "text": "Логотип крупнее"})
-        self.spin(lambda: self.state("t-high") == "review")
+        self.spin(lambda: self.finished("t-high"))
         self.assertEqual(self.state("t-pro"), "queued")
         self.fake.push(message={"message_id": 702, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/ready"})
-        self.spin(lambda: self.state("t-pro") == "review")
+        self.spin(lambda: self.finished("t-pro"))
 
     test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
 
@@ -644,7 +676,7 @@ class ModeTest(FlowTest):
         self.fake.push(message={"message_id": 800, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/mode"})
         self.sofia.tick(tg_timeout=0)
         ask = self.fake.sent()[-1]
-        self.assertIn("Режим сейчас: 🤖 автоматический", ask["text"])
+        self.assertIn("Mode now: 🤖 automatic", ask["text"])
         self.fake.push(callback_query={"id": "m1", "from": {"id": USER}, "data": "mo:manual", "message": {"message_id": 5}})
         self.sofia.tick(tg_timeout=0)
         self.assertEqual(self.sofia.cfg["mode"], "manual")
@@ -657,9 +689,9 @@ class ModeTest(FlowTest):
         for _ in range(5):
             self.sofia.tick(tg_timeout=0)
         self.assertEqual(self.state("t-pro"), "backlog")
-        offer = [m for m in self.fake.sent() if "режим ✋ ручной" in m["text"]][-1]
+        offer = [m for m in self.fake.sent() if "mode ✋ manual" in m["text"]][-1]
         self.assertEqual(offer["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "take:t-pro")
-        self.assertIn("Режим: ✋ ручной", self.sofia.status_text())
+        self.assertIn("Mode: ✋ manual", self.sofia.status_text())
         # the user picks it: it starts
         self.fake.push(callback_query={"id": "m2", "from": {"id": USER}, "data": "take:t-pro", "message": {"message_id": 6}})
         self.spin(lambda: self.state("t-pro") == "review")
@@ -671,22 +703,22 @@ class ModeTest(FlowTest):
         for _ in range(5):
             self.sofia.tick(tg_timeout=0)
         self.assertEqual(self.state("t-pro"), "rework")
-        rw = [m for m in self.fake.sent() if "Rework Needed 🔁" in m["text"]][-1]
+        rw = [m for m in self.fake.sent() if "came back to Rework Needed 🔁" in m["text"]][-1]
         self.assertEqual(rw["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "rw:t-pro")
         text, buttons = self.sofia.list_text()                  # /list shows it too, with the button
-        self.assertIn("🔁 Вернулись с правками (Rework Needed / Sent but needs revision) — 1:", text)
-        self.assertIn("ждёт запуска — нажмите — Pro Brand", text)
+        self.assertIn("🔁 Came back with revisions (Rework Needed / Sent but needs revision): 1", text)
+        self.assertIn("waiting to start, press it — Pro Brand", text)
         self.assertIn(("🔁 Pro Brand", "rw:t-pro"), buttons)
         self.fake.push(callback_query={"id": "m3", "from": {"id": USER}, "data": "rw:t-pro", "message": {"message_id": 7}})
         self.spin(lambda: self.state("t-pro") == "review")
-        self.assertIn("правки на проверке у вас — Pro Brand", self.sofia.list_text()[0])
+        self.assertIn("revisions waiting for your review — Pro Brand", self.sofia.list_text()[0])
         # back to auto: a ticket offered while manual is taken by the rules
         self.set_tickets([{"ticket_id": "t-pro2", "title": "Pro Two", "reason": "proactive"}])
         self.sofia.state["last_poll"] = 0
         self.spin(lambda: "t-pro2" in tickets)
         self.fake.push(message={"message_id": 801, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/auto"})
-        self.spin(lambda: self.state("t-pro2") == "review")
-        self.assertTrue(any("Беру в работу: Pro Two" in m["text"] for m in self.fake.sent()))
+        self.spin(lambda: self.finished("t-pro2"))
+        self.assertTrue(any("Taking: Pro Two" in m["text"] for m in self.fake.sent()))
 
     test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
 
@@ -695,7 +727,7 @@ class BoardsTest(FlowTest):
     def test_design_production_is_a_separate_project_by_the_same_rules(self):
         tickets = self.sofia.state["tickets"]
         self.spin(lambda: len(tickets) == 2)
-        poll = [c["args"] for c in self.claude_calls() if "--json-schema" in c["args"]][-1][1]
+        poll = [c["args"] for c in self.claude_calls() if "list_tickets" in c["args"][1]][-1][1]
         for want in ("space='Design Mockups', status='Assigned'",
                      "space='Design Mockups', status='Rework Needed'",
                      "space='Design Production', status='Assigned'",
@@ -711,10 +743,14 @@ class BoardsTest(FlowTest):
                 {"ticket_id": "t-none", "title": "Nobody", "space": "Design Production",
                  "mrm_status": "Assigned", "reason": "proactive",
                  "designer_id": None, "assigned_to_id": "u-other"}]
+        # hand-in: link + status Ready on the Production board; the board has no designer, so MRM
+        # refuses the status (not_yours): the link counts as handed in, the status is the user's
+        os.environ["FAKE_HANDIN"] = "NOT_YOURS"
+        self.addCleanup(os.environ.pop, "FAKE_HANDIN", None)
         self.set_tickets(rows)
         self.sofia.state["last_poll"] = 0
         key = "t-high@Design Production"
-        self.spin(lambda: key in tickets and self.state(key) == "review")
+        self.spin(lambda: key in tickets and self.finished(key))
         prod = tickets[key]
         self.assertEqual(prod["title"], "High Brand · Production")
         self.assertFalse(any(k.startswith(("t-else", "t-none")) for k in tickets))
@@ -725,16 +761,10 @@ class BoardsTest(FlowTest):
         self.assertIn("MRM space Design Production", build[1])
         self.assertIn('a later stage, label "Production"', build[1])
         self.assertNotEqual(prod["thread_id"], tickets["t-high"].get("thread_id"))
-        # approval: link + status Ready on the Production board; the board has no designer, so MRM
-        # refuses the status (not_yours): the link counts as handed in, the status is the user's
-        os.environ["FAKE_HANDIN"] = "NOT_YOURS"
-        self.addCleanup(os.environ.pop, "FAKE_HANDIN", None)
-        self.fake.push(callback_query={"id": "b1", "from": {"id": USER}, "data": "ap:" + key, "message": {"message_id": 2}})
-        self.spin(lambda: prod.get("handed_in"))
         os.environ.pop("FAKE_HANDIN")
-        self.assertIn("Статус Ready поставьте сами", self.fake.sent()[-1]["text"])
-        self.assertIn("в Design Production вы не дизайнер", self.fake.sent()[-1]["text"])
-        self.assertFalse(any("Не получилось отметить" in m["text"] for m in self.fake.sent()))
+        self.assertIn("Set the status Ready yourself", self.fake.sent()[-1]["text"])
+        self.assertIn("in Design Production you are not", self.fake.sent()[-1]["text"])
+        self.assertFalse(any("Could not update MRM" in m["text"] for m in self.fake.sent()))
         handin = [c["args"] for c in self.claude_calls() if "add_demo_link" in c["args"][1]][-1][1]
         self.assertIn("ticket_id='t-high'", handin)
         self.assertIn("status='Ready'", handin)
@@ -748,8 +778,8 @@ class BoardsTest(FlowTest):
         rows[0]["mrm_status"] = "Sent but needs revision"
         self.set_tickets(rows)
         self.sofia.state["last_poll"] = 0
-        self.spin(lambda: len([c for c in self.claude_calls() if "--json-schema" not in c["args"] and "add_demo_link" not in c["args"][1]]) > n - 1 + 1
-                  and self.state(key) == "review" and not prod.get("handed_in"))
+        self.spin(lambda: len([c for c in self.claude_calls() if "--json-schema" not in c["args"] and "add_demo_link" not in c["args"][1]]) > n
+                  and self.finished(key))
         run = [c["args"] for c in self.claude_calls() if "--resume" in c["args"]][-1]
         self.assertIn("back in Sent but needs revision", run[1])
         self.assertIn("(ticket_id t-high,", run[1])
@@ -759,6 +789,7 @@ class BoardsTest(FlowTest):
 
 class ManualAndTimeoutTest(FlowTest):
     def test_a_ticket_you_handle_yourself_is_never_handed_in(self):
+        self.mode("manual")
         tickets = self.sofia.state["tickets"]
         self.spin(lambda: len(tickets) == 2)
         self.fake.push(callback_query={"id": "k1", "from": {"id": USER}, "data": "take:t-high", "message": {"message_id": 1}})
@@ -770,13 +801,13 @@ class ManualAndTimeoutTest(FlowTest):
                                 "message_thread_id": tickets["t-high"]["thread_id"], "text": "/byhand"})
         self.sofia.tick(tg_timeout=0)
         self.assertEqual(self.state("t-high"), "manual")
-        self.assertIn("в MRM ничего не сдаю", self.fake.sent()[-1]["text"])
+        self.assertIn("hand nothing in to MRM", self.fake.sent()[-1]["text"])
         self.fake.push(callback_query={"id": "k2", "from": {"id": USER}, "data": "ap:t-high", "message": {"message_id": 2}})
         self.sofia.tick(tg_timeout=0)
         self.assertEqual(self.state("t-high"), "manual")
         self.assertFalse([c for c in self.claude_calls() if "add_demo_link" in c["args"][1]])   # no hand-in
-        self.assertIn("✋ Ведёте вы (1)", self.sofia.list_text()[0])
-        self.assertIn("Ведёте вы ✋: High Brand", self.sofia.status_text())
+        self.assertIn("✋ You handle them (1)", self.sofia.list_text()[0])
+        self.assertIn("You handle them ✋: High Brand", self.sofia.status_text())
         # Rework Needed in MRM does not pull it back
         self.set_tickets([{"ticket_id": "t-high", "title": "High Brand", "mrm_status": "Rework Needed"}])
         self.sofia.state["last_poll"] = 0
@@ -788,19 +819,20 @@ class ManualAndTimeoutTest(FlowTest):
     def test_a_session_that_says_manual_is_not_put_on_review(self):
         from sofia import runner
         status, link, text = runner.parse_answer(
-            {"result": "Ничего не меняла, тикет ведёт Павел.\nSOFIA_STATUS: manual\nSOFIA_LINK: https://x/1"}, 0)
+            {"result": "Changed nothing, the designer handles the ticket.\nSOFIA_STATUS: manual\nSOFIA_LINK: https://x/1"}, 0)
         self.assertEqual(status, "manual")
         t = {"id": "m1", "title": "Trout", "state": "running", "thread_id": 9, "inbox": [],
              "out": os.path.join(self.tmp, "none.json")}
         self.sofia.state["tickets"]["m1"] = t
         open(t["out"], "w").write(json.dumps({"type": "result", "is_error": False,
-            "result": "Ничего не меняла.\nSOFIA_STATUS: manual"}))
+            "result": "Changed nothing.\nSOFIA_STATUS: manual"}))
         self.sofia.finish_run(t, 0)
         self.assertEqual(t["state"], "manual")
         self.assertFalse(any(b.get("reply_markup") and "ap:m1" in json.dumps(b["reply_markup"]) for b in self.fake.sent()))
 
     def test_manual_for_her_own_campaign_goes_on_review_unless_the_user_said_by_hand(self):
         # OpenAI Six Nations 2026-11-24: «утверждаю как есть» -> nothing changed -> manual -> «ведёте вы»
+        self.mode("manual")
         for i, (said, want) in enumerate((("Утверждаю набор как есть.", "review"),
                                           ("Этот тикет веду сам, не трогай.", "manual"))):
             tid = "own%d" % i
@@ -809,7 +841,7 @@ class ManualAndTimeoutTest(FlowTest):
                  "out": os.path.join(self.tmp, tid + ".json")}
             self.sofia.state["tickets"][tid] = t
             open(t["out"], "w").write(json.dumps({"type": "result", "is_error": False,
-                "result": "Во Flow ничего не менял.\nSOFIA_STATUS: manual\nSOFIA_LINK:"}))
+                "result": "Changed nothing in Flow.\nSOFIA_STATUS: manual\nSOFIA_LINK:"}))
             self.sofia.finish_run(t, 0)
             self.assertEqual(t["state"], want)
             last = self.fake.sent()[-1]
@@ -817,7 +849,7 @@ class ManualAndTimeoutTest(FlowTest):
                 self.assertIn("https://flow.example/c/9", last["text"])
                 self.assertIn("ap:" + tid, json.dumps(last.get("reply_markup")))
             else:
-                self.assertIn("в MRM ничего не сдаю", last["text"])
+                self.assertIn("hand nothing in to MRM", last["text"])
 
     def test_a_new_list_replaces_the_old_one_and_the_buttons_are_commands(self):
         self.sofia.setup_menu()
@@ -879,9 +911,9 @@ class ManualAndTimeoutTest(FlowTest):
         self.spin(lambda: self.sofia.state.get("last_poll_ok"))      # the check ran: «Проверяю MRM.» is gone
         deleted = lambda: [b["message_id"] for m, b in self.fake.calls if m == "deleteMessage"]
         self.assertTrue(set(checking) <= set(deleted()))
-        answer = [b for b in self.fake.sent() if "MRM проверен" in b["text"]]   # never silence after «Проверяю»
+        answer = [b for b in self.fake.sent() if "MRM checked" in b["text"]]   # never silence after «Проверяю»
         self.assertTrue(answer)
-        self.assertIn("На вас в MRM", answer[-1]["text"])
+        self.assertIn("Yours in MRM", answer[-1]["text"])
         # pressed as a button, «Проверяю MRM…» carries the buttons: the answer takes them over
         from sofia import daemon
         self.sofia.state["keyboard_rows"] = self.sofia.keyboard_rows()
@@ -894,10 +926,10 @@ class ManualAndTimeoutTest(FlowTest):
         self.spin(lambda: self.sofia.state.get("last_poll_ok"))
         self.assertIn(carrier, deleted())
         last = self.fake.sent()[-1]
-        self.assertIn("MRM проверен", last["text"])
+        self.assertIn("MRM checked", last["text"])
         self.assertIn("keyboard", last["reply_markup"])
         self.assertEqual(self.sofia.state["keyboard_msg"], self.sofia.state["replace"]["poll"][-1])
-        notes = self.sofia.say("Закрыла у себя: X", note="poll_note") + self.sofia.say("Ждут brief: Y", note="poll_note")
+        notes = self.sofia.say("Closed on my side: X", note="poll_note") + self.sofia.say("Waiting for brief ready: Y", note="poll_note")
         self.sofia.state["last_poll_ok"] = time.time()
         self.fake.push(message={"message_id": 71, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/list"})
         self.sofia.tick(tg_timeout=0)
@@ -911,7 +943,7 @@ class ManualAndTimeoutTest(FlowTest):
         os.makedirs(sub)
         with open(os.path.join(cc, "projects", "p", "sid-9.jsonl"), "w") as f:
             f.write(json.dumps({"message": {"role": "assistant", "content": [
-                {"type": "text", "text": "READY. Запускаю публикацию во Flow."}]}}) + "\n")
+                {"type": "text", "text": "READY. Publishing to Flow."}]}}) + "\n")
         json.dump({"agentType": "banner-kit:banner-flow-publisher", "description": "Publish VW"},
                   open(os.path.join(sub, "a1.meta.json"), "w"))
         open(os.path.join(sub, "a1.jsonl"), "w").close()
@@ -920,10 +952,10 @@ class ManualAndTimeoutTest(FlowTest):
         self.sofia.state["tickets"]["v"] = t
         self.sofia.timed_out(t)
         text = self.fake.sent()[-1]["text"]
-        self.assertIn("остановила по лимиту времени", text)
-        self.assertIn("Сейчас: публикация во Flow — Publish VW", text)
-        self.assertIn("READY. Запускаю публикацию во Flow.", text)
-        self.assertIn("Ссылки на кампанию во Flow ещё нет", text)
+        self.assertIn("stopped at the time limit", text)
+        self.assertIn("Now: Flow publishing — Publish VW", text)
+        self.assertIn("READY. Publishing to Flow.", text)
+        self.assertIn("No campaign link in Flow yet", text)
         self.assertEqual(t["state"], "failed")
         self.assertTrue(t["built"])                        # a message resumes the same session
 
@@ -938,14 +970,14 @@ class HeartbeatTest(FlowTest):
         log = os.path.join(cc, "projects", "p", "sid-1.jsonl")
         with open(log, "w") as f:
             f.write(json.dumps({"message": {"role": "assistant", "content": [
-                {"type": "text", "text": "Собираю OLV и CTV."}]}}) + "\n")
+                {"type": "text", "text": "Building OLV and CTV."}]}}) + "\n")
         now = time.time()
         t = {"id": "h", "title": "Beat", "state": "running", "session_id": "sid-1",
              "started": now - 1800, "thread_id": 5}
         self.sofia.state["tickets"]["h"] = t
         self.sofia.heartbeat(t)
-        self.assertIn("30 мин в работе", self.fake.sent()[-1]["text"])
-        self.assertIn("Координатор: Собираю OLV и CTV.", self.fake.sent()[-1]["text"])
+        self.assertIn("30 min in progress", self.fake.sent()[-1]["text"])
+        self.assertIn("Coordinator: Building OLV and CTV.", self.fake.sent()[-1]["text"])
         self.assertTrue(self.fake.sent()[-1]["disable_notification"])
         count = len(self.fake.sent())
         self.sofia.heartbeat(t)                      # too soon: nothing new
@@ -953,14 +985,14 @@ class HeartbeatTest(FlowTest):
         os.utime(log, (now - 1500, now - 1500))      # 25 minutes of silence
         t["checked_at"] = 0
         self.sofia.heartbeat(t)
-        self.assertIn("молчит уже 25 мин", self.fake.sent()[-1]["text"])
+        self.assertIn("silent for 25 min", self.fake.sent()[-1]["text"])
         t["checked_at"] = 0
         self.sofia.heartbeat(t)                      # warned once only
         self.assertEqual(len(self.fake.sent()), count + 1)
         os.utime(log, None)
         t["checked_at"] = 0
         self.sofia.heartbeat(t)
-        self.assertIn("снова работает", self.fake.sent()[-1]["text"])
+        self.assertIn("working again", self.fake.sent()[-1]["text"])
         # the agents at work are named, the finished ones counted
         sub = os.path.join(cc, "projects", "p", "sid-1", "subagents")
         os.makedirs(sub)
@@ -974,8 +1006,8 @@ class HeartbeatTest(FlowTest):
         t["checked_at"] = t["progress_at"] = 0
         self.sofia.heartbeat(t)
         text = self.fake.sent()[-1]["text"]
-        self.assertIn("Сейчас: QA-проверка — QA round 1", text)
-        self.assertIn("Готово: исследование бренда, сборщик ×2", text)
+        self.assertIn("Now: QA review — QA round 1", text)
+        self.assertIn("Done: brand research, unit builder ×2", text)
         del os.environ["CLAUDE_CONFIG_DIR"]
 
     test_full_cycle = test_broken_setup_pauses_queue = test_group_without_topics_uses_replies = None
