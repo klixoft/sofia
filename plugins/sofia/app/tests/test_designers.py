@@ -67,6 +67,29 @@ class OthersTest(unittest.TestCase):
         self.poll([])                                                      # an empty answer: the last list stays
         self.assertEqual(len(self.cards()["others"]), 2)
 
+    def test_before_the_first_check_the_panel_knows_it_is_not_asked_yet(self):
+        s = self.cards()
+        self.assertIsNone(s["others"])
+        plugin = os.path.join(os.path.dirname(__file__), "..", "..", ".claude-plugin", "plugin.json")
+        with open(plugin, encoding="utf-8") as f:
+            self.assertEqual(s["version"], json.load(f)["version"])
+
+    def test_a_restart_after_the_update_asks_mrm_at_once(self):
+        class Stop(Exception):
+            pass
+
+        def tick():
+            raise Stop
+        self.sofia.setup_menu = self.sofia.adopt = lambda: None
+        self.sofia.tick = tick
+        for known, last in ((False, 0), (True, 123)):
+            self.sofia.state["last_poll"] = 123
+            if known:
+                self.sofia.state["others"] = []
+            with self.assertRaises(Stop):
+                self.sofia.run()
+            self.assertEqual(self.sofia.state["last_poll"], last)
+
     def test_auto_mode_never_starts_them(self):
         self.sofia.cfg = dict(self.cfg, mode="auto")
         self.sofia.state["first_poll_done"] = True

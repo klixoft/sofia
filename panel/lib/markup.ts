@@ -64,6 +64,10 @@ export const MARKUP = `<div class="frame">${SIDE}<div class="app home">
       <div><h3>Coordinator model</h3><p>The model that runs each project's session. It applies from the next run; the agents inside a build keep their own models.</p></div>
       <div class="chips one" id="modelopts" role="radiogroup" aria-label="Coordinator model"></div>
     </div>
+    <div class="setrow">
+      <div><h3>Sofia on her computer</h3><p>The site updates by itself from GitHub; Sofia is updated and restarted on the computer she runs on.</p></div>
+      <div class="chips one"><b id="sofiaver"></b></div>
+    </div>
   </section>
   <button type="button" class="tocamp" id="tocamp" aria-controls="board">${UP}<span>My campaigns</span></button>
   <form class="askmini" id="askmini" aria-label="Ask Sofia">

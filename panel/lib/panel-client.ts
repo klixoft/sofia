@@ -440,6 +440,7 @@ export function start(me: Me): () => void {
       lastModels = options; $("#modelopts").innerHTML = options;
       $("#modelopts").querySelectorAll("[data-model]").forEach((el: any) => el.onclick = () => { if (el.dataset.model !== current) press("md:" + el.dataset.model, null); });
     }
+    $("#sofiaver").textContent = s.version ? "Version " + s.version : "Older than 0.1.66";
     let b = "";
     if (!s.connected) b += `<div class="banner bad">Sofia is offline${s.seen ? " since " + esc(when(s.seen)) : ""}: her computer is off or asleep, or Sofia is stopped. What you send now waits until she is back.</div>`;
     else if (!s.alive) b += `<div class="banner bad">Sofia's computer is online but her dispatcher is not responding. On that computer: <code>sofia restart</code></div>`;
@@ -450,7 +451,10 @@ export function start(me: Me): () => void {
     whoPicker(whose);
     const shown = s.tickets.filter((t: any) => whose === "all" || (whose === "me" ? mineToo(t) : t.owner === whose));
     const person = whose === "all" ? "" : whose === "me" ? "you" : people().find((d) => d.email === whose)?.name || whose;
-    const alone = person && whose !== "me" && !S.others ? `<div class="banner warn">Other designers' tickets are not here yet: Sofia on her computer is an older version and sends only her own. Update her there to 0.1.65 or later.</div>` : "";
+    const asked = S.others && (S.others.length || S.version);   // 0.1.65 sent an empty list before her first check
+    const alone = !person || whose === "me" || asked ? "" : S.others !== undefined
+      ? `<div class="banner warn">Sofia is asking MRM for the other designers' tickets: they appear here in a minute or two. If they do not, press “Check MRM”.</div>`
+      : `<div class="banner warn">Other designers' tickets are not here yet: the Sofia connected to this site is ${S.version ? "version " + esc(S.version) : "older than 0.1.65"} and sends only her own. Update and restart her on her computer.</div>`;
     b += alone;
     if ($("#banners").innerHTML !== b) $("#banners").innerHTML = b;
     const running = shown.filter((t: any) => t.state === "running").length;

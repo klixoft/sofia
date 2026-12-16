@@ -1490,6 +1490,8 @@ class Sofia:
         for t in self.state["tickets"].values():
             if "spent" not in t:   # tickets from before credits were counted
                 credits.collect(t)
+        if "others" not in self.state:   # updated from before 0.1.65: ask MRM now, not at the next half hour
+            self.state["last_poll"] = 0
         self.adopt()
         while True:
             self.tick()

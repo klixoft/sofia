@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import config, credits
+from . import VERSION, config, credits
 from .daemon import MODELS, RESTARTABLE, Sofia, claude_default_model
 
 USER_ID = 1            # the panel's only user
@@ -298,8 +298,10 @@ def snapshot(chan, ticket=None):
         "credits": credits.snapshot(cfg, state),
         "workspace": cfg["workspace"],
         "tickets": cards,
-        # other designers' tickets, to look at only; apart from hers, so nothing here can take them
-        "others": [other_card(t, cfg) for t in state.get("others") or [] if t["id"] not in {c["id"] for c in cards}],
+        # other designers' tickets, to look at only; apart from hers, so nothing here can take them. None = not asked yet
+        "others": [other_card(t, cfg) for t in state["others"] if t["id"] not in {c["id"] for c in cards}]
+        if "others" in state else None,
+        "version": VERSION,
         "selected": selected,
         "feed": chan.feed(ticket, selected and selected["thread"]) if ticket else chan.feed(),
     }
