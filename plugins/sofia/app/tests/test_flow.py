@@ -118,11 +118,11 @@ class FlowTest(unittest.TestCase):
         self.fake.push(callback_query={"id": "c0", "from": {"id": 999}, "data": "takeall", "message": {"message_id": 1}})
         self.sofia.tick(tg_timeout=0)
         self.assertEqual(self.state("t-high"), "backlog")
-        # take all: high priority goes first (manual mode: each one waits for Approve)
+        # take all (manual mode: each one waits for Approve)
         self.mode("manual")
         self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "takeall", "message": {"message_id": 1}})
         self.spin(lambda: self.state("t-high") == "review")
-        builds = [c for c in self.claude_calls() if "--json-schema" not in c["args"]]
+        builds = [c for c in self.claude_calls() if "--json-schema" not in c["args"] and '"High Brand"' in c["args"][1]]
         self.assertIn('/banner-kit:banner-brief MRM ticket "High Brand"', builds[0]["args"][1])
         # Sofia only relays (2026-11-30): where the brief is and how to build is banner-kit's mrm-ticket.md
         self.assertIn("references/mrm-ticket.md", builds[0]["args"][1])

@@ -232,11 +232,16 @@ def ticket_card(t, cfg, state, now, places=None):
         "quiet": int((now - (t.get("last_activity") or started)) / 60) if t["state"] == "running" and started else None,
         "progress": t.get("progress_text") or "", "listed": t.get("listed", True),
         # team mode: whose ticket it is, everyone MRM ties to it (the panel shows each person theirs), its place in line
-        "owner": t.get("owner_email") or "", "people": list(t.get("people") or []),
+        "owner": t.get("owner_email") or my_email(state), "people": list(t.get("people") or []),
         "place": (places or {}).get(t["id"]),
         "at": max(t.get("approved_at") or 0, t.get("closed_at") or 0, started, t.get("first_seen") or 0),
         "actions": [{"text": a, "data": d, "style": s, "confirm": c} for a, d, s, c in actions],
     }
+
+
+def my_email(state):
+    """Sofia's own MRM login: whose a ticket is when its record names no owner (taken before owners were kept)."""
+    return next((d["email"] for d in state.get("designers") or [] if d["id"] == state.get("me")), "")
 
 
 def model_name(value):
@@ -281,6 +286,7 @@ def snapshot(chan, ticket=None):
         "poll_error": state.get("poll_error") or "",
         "max_parallel": cfg["max_parallel"],
         "team": bool(cfg.get("team")),
+        "designers": [{"name": d["name"], "email": d["email"]} for d in state.get("designers") or []],
         "credits": credits.snapshot(cfg, state),
         "workspace": cfg["workspace"],
         "tickets": cards,

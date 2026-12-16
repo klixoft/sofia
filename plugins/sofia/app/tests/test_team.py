@@ -173,5 +173,62 @@ class TeamTest(unittest.TestCase):
         self.assertEqual(sorted(started), ["q", "r0", "r1"])   # two messages and, apart from them, one from MRM
 
 
+class DesignersTest(unittest.TestCase):
+    """MRM's designers, for the panel's person picker (the user 2026-12-16)."""
+    setUp = TeamTest.setUp
+
+    def answer(self, rows):
+        out = config.path("runs", "designers.json")
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump({"type": "result", "is_error": False, "result": "done", "structured_output": {"people": [dict({"tickets": 10}, **r) for r in rows]}}, f)
+        self.sofia.finish_designers(0)
+
+    def test_the_list_is_kept_clean_and_survives_a_bad_answer(self):
+        rows = [{"id": BEN, "name": "Ben ", "email": "Ben@Studio.com"}, {"id": ANNA, "name": "Anna", "email": "anna@studio.com"},
+                {"id": ANNA, "name": "Anna", "email": "anna@studio.com"}, {"id": "unknown", "name": "X", "email": "x@x.com"},
+                {"id": ME, "name": "No mail", "email": None},
+                {"id": ME, "name": "An account manager", "email": "am@studio.com", "tickets": 5}]
+        self.answer(rows)
+        good = [{"id": ANNA, "name": "Anna", "email": "anna@studio.com"}, {"id": BEN, "name": "Ben", "email": "ben@studio.com"}]
+        self.assertEqual(self.sofia.state["designers"], good)
+        self.answer([])
+        self.assertEqual(self.sofia.state["designers"], good)
+
+    def test_asked_once_a_day_and_only_for_the_web_panel(self):
+        from unittest import mock
+        self.sofia.state["first_poll_done"] = True
+        with mock.patch.object(runner, "start", return_value=None) as start:
+            self.sofia.cfg["channel"] = "telegram"
+            self.sofia.maybe_designers()
+            self.assertFalse(start.called)
+            self.sofia.cfg["channel"] = "web"
+            self.sofia.maybe_designers()
+            self.assertEqual(start.call_count, 1)
+            self.assertNotIn("designers", self.sofia.running_builds())   # it takes no build slot
+            del self.sofia.procs["designers"]
+            self.answer([{"id": ANNA, "name": "Anna", "email": "anna@studio.com"}])
+            self.sofia.maybe_designers()
+            self.assertEqual(start.call_count, 1)
+
+    def test_the_panel_gets_the_list_and_an_owner_for_old_tickets(self):
+        from sofia import web
+        self.sofia.state.update(me=ME, designers=[{"id": ME, "name": "Me", "email": "me@studio.com"}])
+        self.assertEqual(web.my_email(self.sofia.state), "me@studio.com")
+        old = {"id": "o", "title": "Old", "state": "backlog", "inbox": []}
+        self.assertEqual(web.ticket_card(old, self.cfg, self.sofia.state, 0)["owner"], "me@studio.com")
+        self.assertEqual(web.ticket_card(dict(old, owner_email="ben@studio.com"), self.cfg, self.sofia.state, 0)["owner"],
+                         "ben@studio.com")
+        self.sofia.state["tickets"]["o"] = old
+        config.save_state(self.sofia.state)
+
+        class Chan:
+            seen = 0
+
+            def feed(self, *a):
+                return []
+        self.assertEqual(web.snapshot(Chan())["designers"], [{"name": "Me", "email": "me@studio.com"}])
+
+
 if __name__ == "__main__":
     unittest.main()

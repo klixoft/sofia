@@ -18,6 +18,8 @@ REVISION_KEEP_SECONDS = 24 * 3600
 CLOSE_AFTER_MISSES = 2   # MRM polls in a row without the ticket before it is closed (one bad poll is not enough)
 HELPER_TIMEOUT = 600     # an MRM poll or hand-in that runs this long is stuck
 SHOWCASES_AT_ONCE = 60   # tickets asked about in the one-time showcase lookup
+DESIGNERS_EVERY = 24 * 3600   # how often MRM is asked who the designers are (the panel's person picker)
+DESIGNERS_RETRY = 2 * 3600    # ... and how soon again after a failed try
 SHOWCASES_TRIES = 3      # a lookup that fails this many times is given up (the hand-in and the MRM check go on filling it)
 LIST_FRESH = 60          # /list answers at once when MRM was checked this recently
 ALERT_REPEAT = 1800      # the same alert is not repeated more often than this
@@ -706,6 +708,37 @@ class Sofia:
         log("showcase lookup: %d of %d tickets have a showcase" % (n, len(rows)))
         self.state["showcases_done"] = True
 
+    # ---------- MRM's designers, for the panel's person picker (the user 2026-12-16) ----------
+
+    def maybe_designers(self):
+        """Once a day, quietly: who the designers are in MRM. Only the web panel shows them."""
+        if config.channel(self.cfg) != "web" or "designers" in self.procs:
+            return
+        if self.state["paused"] and self.state.get("paused_by") != "user":
+            return   # stopped at a limit or a failure: no Claude runs
+        if not self.state.get("first_poll_done") or time.time() < self.state.get("designers_next", 0):
+            return
+        self.state["designers_next"] = time.time() + DESIGNERS_RETRY   # a full day once an answer came
+        try:
+            self.procs["designers"] = runner.start(runner.designers_cmd(self.cfg), config.home(),
+                                                   config.path("runs", "designers.json"))
+        except OSError as e:
+            log("designer list: cannot start Claude Code:", e)
+
+    def finish_designers(self, exit_code):
+        out = config.path("runs", "designers.json")
+        rows = ((runner.read_result(out) or {}).get("structured_output") or {}).get("people")
+        found = {}
+        for r in rows if isinstance(rows, list) else []:
+            uid, email = str(r.get("id") or "").strip(), str(r.get("email") or "").strip().lower()
+            if USER_ID.fullmatch(uid) and "@" in email and (r.get("tickets") or 0) >= runner.DESIGNER_TICKETS:
+                found[uid] = {"id": uid, "name": str(r.get("name") or "").strip() or email, "email": email}
+        if not found:   # the last good list stays
+            return log("designer list failed:", runner.tail(out + ".log") or "code %s" % exit_code)
+        self.state["designers"] = sorted(found.values(), key=lambda d: d["name"].lower())
+        self.state["designers_next"] = time.time() + DESIGNERS_EVERY
+        log("designer list: %d designers" % len(found))
+
     def asked_poll(self):
         """-> (asked, the topic it was asked in) for a check the user asked for with /poll."""
         asked = self.state.pop("poll_asked", None)
@@ -1074,7 +1107,7 @@ class Sofia:
                 t.get("first_seen", 0))
 
     def running_builds(self):
-        return [k for k in self.procs if k not in ("poll", "showcases") and not k.startswith("handin:")]
+        return [k for k in self.procs if k not in ("poll", "showcases", "designers") and not k.startswith("handin:")]
 
     def schedule(self):
         waiting = self.state.get("pause_waiting")
@@ -1251,6 +1284,8 @@ class Sofia:
                         self.poll_problem("the request " + stuck)
                     elif key == "showcases":
                         log("showcase lookup", stuck)
+                    elif key == "designers":
+                        log("designer list", stuck)
                     else:
                         handed = self.state["tickets"].get(key[len("handin:"):])
                         if handed:
@@ -1273,6 +1308,8 @@ class Sofia:
                 self.finish_poll(code)
             elif key == "showcases":
                 self.finish_showcases(code)
+            elif key == "designers":
+                self.finish_designers(code)
             elif key.startswith("handin:"):
                 handed = self.state["tickets"].get(key[len("handin:"):])
                 if handed:
@@ -1483,6 +1520,7 @@ class Sofia:
                 self.alert("Could not handle a message or a button: %r" % e)
         for name, step in (("checking sessions", self.reap), ("checking MRM", self.maybe_poll),
                            ("starting the queue", self.schedule), ("looking up showcases", self.maybe_showcases),
+                           ("listing the designers", self.maybe_designers),
                            ("saving state", lambda: config.save_state(self.state))):
             try:
                 step()

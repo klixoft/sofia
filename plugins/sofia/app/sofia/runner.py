@@ -280,6 +280,46 @@ def showcases_prompt(cfg, ids):
         % (cfg["mrm_server"], "\n".join("- " + i for i in ids)))
 
 
+DESIGNER_TICKETS = 10     # this many tickets as the board's designer ...
+DESIGNER_DAYS = 180       # ... in this many days make a designer (an account manager holds one or two now and then)
+
+DESIGNERS_SCHEMA = {
+    "type": "object",
+    "properties": {"people": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": ["string", "null"]},
+                       "tickets": {"type": "integer"}},
+        "required": ["id", "name", "email", "tickets"]}}},
+    "required": ["people"],
+}
+
+
+def designers_prompt(cfg):
+    """MRM has no list of designers: count each person's tickets as the designer of the first design board."""
+    since = time.strftime("%Y-%m-%d", time.gmtime(time.time() - DESIGNER_DAYS * 86400))
+    return (
+        "Count the design tickets of everyone in MRM. Load the tools with ToolSearch if they are deferred.\n"
+        "1. Call mcp__%(s)s__team_workload once: it lists the people (user_id, name).\n"
+        "2. For EVERY person of that answer call mcp__%(s)s__list_tickets with space='%(space)s', designer=<their "
+        "user_id>, created_after='%(since)s', include_done=true, limit=%(n)d.\n"
+        "Return one row per person who has at least one ticket there: `id`, `name` and `email` exactly as the row's "
+        "`space.designer` gives them, and `tickets` = the answer's `count`. Nothing invented. Call no other tools and "
+        "change nothing."
+        % {"s": cfg["mrm_server"], "space": boards(cfg)[0]["space"], "since": since, "n": DESIGNER_TICKETS})
+
+
+def designers_cmd(cfg):
+    """One read-only run a day that lists MRM's designers, for the panel's person picker."""
+    cmd = [cfg["claude_bin"], "-p", designers_prompt(cfg), "--output-format", "json",
+           "--json-schema", json.dumps(DESIGNERS_SCHEMA),
+           "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
+           "--no-session-persistence",
+           "--allowedTools", "mcp__%s__team_workload" % cfg["mrm_server"], "mcp__%s__list_tickets" % cfg["mrm_server"]]
+    if cfg.get("poll_model"):
+        cmd += ["--model", cfg["poll_model"]]
+    return cmd + list(cfg.get("extra_poll_args") or [])
+
+
 def showcases_cmd(cfg, ids):
     """One read-only run that looks up the showcase of tickets handed in before Sofia kept it."""
     cmd = [cfg["claude_bin"], "-p", showcases_prompt(cfg, ids), "--output-format", "json",

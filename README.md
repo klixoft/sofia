@@ -57,6 +57,10 @@ take the same tickets.
 The same projects on a website the team can open from anywhere, with sign-in. Sofia keeps running on her own computer
 and shares one Upstash Redis with the site. How to deploy and connect it: [panel/README.md](panel/README.md).
 
+**Whose tickets to show** is picked at the top: everyone, your own, or one designer. Once a day Sofia asks MRM who the
+designers are: whoever had at least 10 tickets on `Design Mockups` in the last 180 days. It is a view, not a permission:
+everyone who can sign in can pick anyone. Other designers' tickets appear only in [team mode](#team-mode).
+
 **Credits** at the top right of that panel show what the campaigns cost: one credit is $0.15 of the Claude API price
 (`credit_usd`). Everyone is unlimited unless `credit_limits` names them.
 

@@ -20,6 +20,7 @@ const COLUMNS: Column[] = [
 const SEEN_KEY = "sofia:notices-seen";
 const DRAFTS_KEY = "sofia:request-drafts";
 const VIEW_KEY = "sofia:view";
+const WHO_KEY = "sofia:who";   // whose tickets the board shows: "all", "me" or a designer's e-mail
 
 type Me = { email: string; name: string; image: string };
 
@@ -370,6 +371,37 @@ export function start(me: Me): () => void {
     img.src = me.image;
   }
   avatar();
+
+  // ---------- whose tickets: every designer MRM knows (Sofia lists them once a day), the signed-in person, everyone ----------
+  // A view, not a permission: whoever is signed in may pick anyone.
+  const myself = me.email.trim().toLowerCase();
+  const mineToo = (t: any) => t.owner === myself || (t.people || []).includes(myself);   // an account manager's too
+  let lastWho = "";
+  /** MRM's designers, and anyone else who has a ticket here (a new designer). */
+  function people(): { name: string; email: string }[] {
+    const list = [...(S.designers || [])];
+    for (const t of S.tickets || []) if (t.owner && !list.some((d) => d.email === t.owner)) list.push({ name: t.owner.split("@")[0], email: t.owner });
+    return list.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  function who(): string {
+    const designers = people(), known = designers.some((d) => d.email === myself) || (S.tickets || []).some(mineToo);
+    const saved = localStorage.getItem(WHO_KEY);
+    if (saved === "all" || (saved === "me" && known) || designers.some((d) => d.email === saved)) return saved!;
+    return known ? "me" : "all";
+  }
+  function whoPicker(now: string) {
+    const designers = people(), known = designers.some((d) => d.email === myself) || (S.tickets || []).some(mineToo);
+    $("#who").hidden = !designers.length;
+    const option = (value: string, label: string) => `<option value="${esc(value)}">${esc(label)}</option>`;
+    const html = option("all", "Everyone") + (known ? option("me", "My tickets") : "")
+      + `<optgroup label="Designers">${designers.map((d) => option(d.email, d.name)).join("")}</optgroup>`;
+    const el = $("#whosel");
+    if (html !== lastWho) { lastWho = html; el.innerHTML = html; }
+    if (el.value !== now) el.value = now;
+    $("#who").classList.toggle("on", now !== "all");
+  }
+  $("#whosel").onchange = (e: any) => { localStorage.setItem(WHO_KEY, e.target.value); lastBoard = ""; if (S && !S.waiting) render(); };
+
   function render() {
     const s = S;
     if (s.waiting) {
@@ -405,19 +437,25 @@ export function start(me: Me): () => void {
     else if (!s.alive) b += `<div class="banner bad">Sofia's computer is online but her dispatcher is not responding. On that computer: <code>sofia restart</code></div>`;
     if (s.paused) b += `<div class="banner warn">Paused (${esc(why)}): no new tickets${s.paused_by === "user" ? "; started work is finished and your revisions are applied" : ""}. Press “Resume” to go on.</div>`;
     if (s.poll_error) b += `<div class="banner bad">MRM did not answer: ${esc(s.poll_error)}</div>`;
-    if ($("#banners").innerHTML !== b) $("#banners").innerHTML = b;
 
-    const running = s.tickets.filter((t: any) => t.state === "running").length;
+    const whose = who();
+    whoPicker(whose);
+    const shown = s.tickets.filter((t: any) => whose === "all" || (whose === "me" ? mineToo(t) : t.owner === whose));
+    const person = whose === "all" ? "" : whose === "me" ? "you" : people().find((d) => d.email === whose)?.name || whose;
+    const alone = person && !shown.length && !s.team ? `<div class="banner warn">No tickets for ${esc(person)} here: Sofia takes only her own MRM account's tickets until team mode is on (<code>team</code> in her config.json).</div>` : "";
+    b += alone;
+    if ($("#banners").innerHTML !== b) $("#banners").innerHTML = b;
+    const running = shown.filter((t: any) => t.state === "running").length;
     const html = COLUMNS.map((col) => {
-      const ts = s.tickets.filter((t: any) => col.groups.includes(t.group)).sort(byDue);
-      const mine = (col.key === "todo" ? drafts() : []).sort(byDue);
+      const ts = shown.filter((t: any) => col.groups.includes(t.group)).sort(byDue);
+      const mine = (col.key === "todo" && (whose === "all" || whose === "me") ? drafts() : []).sort(byDue);
       const untaken = ts.filter((t: any) => t.group === "new").length;
-      const count = col.key === "work" ? `${running} of ${s.max_parallel}` : String(ts.length + mine.length);
+      const count = col.key === "work" && !person ? `${running} of ${s.max_parallel}` : String(ts.length + mine.length);
       const tools = `<span class="tools">${col.key === "todo" && untaken > 1 ? `<button class="btn small" data-press="takeall">Take all</button>` : ""}<button class="btn small quiet icon" data-find="${col.key}" aria-label="Search in ${col.title}" title="Search">${FIND}</button></span>`;
       return `<section class="col ${col.key}${ts.length ? " has" : ""}" aria-label="${col.title}">
         <header><h2>${col.title}</h2><span class="n">${count}</span>${tools}</header>
         <label class="find" data-col="${col.key}"${col.key in finding ? "" : " hidden"}>${FIND}<input type="search" placeholder="Search ${col.title}" aria-label="Search in ${col.title}" autocomplete="off" spellcheck="false"><button type="button" class="x" aria-label="Close the search">${CLOSE}</button></label>
-        <div class="cards">${ts.length + mine.length ? mine.map(draftCard).join("") + ts.map(card).join("") : `<p class="none">${col.empty}</p>`}</div>
+        <div class="cards">${ts.length + mine.length ? mine.map(draftCard).join("") + ts.map(card).join("") : `<p class="none">${person ? `Nothing here for ${esc(person)}.` : col.empty}</p>`}</div>
       </section>`;
     }).join("");
     if (html !== lastBoard) {
@@ -442,7 +480,13 @@ export function start(me: Me): () => void {
         el.onkeydown = (e: any) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); open(); } };
       });
       board.querySelectorAll("[data-act]").forEach((el: any) => el.onclick = () => { const t = s.tickets.find((x: any) => x.id === el.dataset.tid); const a = t.actions[+el.dataset.act]; press(a.data, null, a.confirm); });
-      board.querySelectorAll("[data-press]").forEach((el: any) => el.onclick = () => press(el.dataset.press, null, "Take every ticket that is not taken yet?"));
+      board.querySelectorAll("[data-press]").forEach((el: any) => el.onclick = async () => {
+        if (!person) return press(el.dataset.press, null, "Take every ticket that is not taken yet?");
+        // one person's board: only the tickets on it, never everyone's
+        const ids = shown.filter((t: any) => t.group === "new").map((t: any) => t.id);
+        if (!confirm(`Take the ${ids.length} tickets shown here for ${person}?`)) return;
+        for (const id of ids) await press("take:" + id, null);
+      });
     }
     notices(s.notices || []);
     if (sel && s.selected) drawer(s.selected, s.feed || []);
