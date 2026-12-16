@@ -12,5 +12,5 @@ for p in $candidates; do
   case $w in *WindowsApps*) continue ;; esac
   cd "$DIR" && exec "$p" -m sofia "$@"
 done
-echo "Python 3 не найден. Установите его: https://www.python.org/downloads/ (галочка «Add python.exe to PATH»)" >&2
+echo "Python 3 not found. Install it: https://www.python.org/downloads/ (tick “Add python.exe to PATH”)" >&2
 exit 1
