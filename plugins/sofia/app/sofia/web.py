@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import config
+from . import config, credits
 from .daemon import MODELS, RESTARTABLE, Sofia, claude_default_model
 
 USER_ID = 1            # the panel's only user
@@ -281,6 +281,7 @@ def snapshot(chan, ticket=None):
         "poll_error": state.get("poll_error") or "",
         "max_parallel": cfg["max_parallel"],
         "team": bool(cfg.get("team")),
+        "credits": credits.snapshot(cfg, state),
         "workspace": cfg["workspace"],
         "tickets": cards,
         "selected": selected,

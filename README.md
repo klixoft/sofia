@@ -145,6 +145,7 @@ then delete the file. `sofia lobby off` turns it off. Settings: `lobby_api`, `lo
 Настройки в `config.json` (всё необязательно): `max_parallel` (4), `poll_minutes` (30),
 `mrm_space`, `mrm_status`, `mrm_server`, `permission_mode` (auto), `build_model`,
 `progress_minutes` (10), `stall_minutes` (20), `run_timeout_minutes` (240), `transcribe_cmd`,
+`credit_usd` (0.15 — цена одного кредита), `credit_limits` (`{"email": кредиты}`; кого нет — без лимита),
 `channel` (`telegram` / `web`; по умолчанию web на Windows, telegram на остальных), `web_port` (8788).
 
 ## Разработка

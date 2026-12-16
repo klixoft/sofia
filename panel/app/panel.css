@@ -67,6 +67,10 @@ h1,h2,h3,p{margin:0}
 .menu button[aria-selected=true]::after{content:"";position:absolute;right:11px;top:50%;width:9px;height:5px;border-left:2px solid;border-bottom:2px solid;transform:translateY(-70%) rotate(-45deg)}
 .avatar{flex:none;width:36px;height:36px;border-radius:50%;box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--accent);background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font-size:13px;font-weight:650;overflow:hidden;margin:0 4px 0 8px;cursor:default}
 .avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.credits{display:inline-flex;align-items:baseline;gap:5px;height:36px;line-height:34px;padding:0 13px;border:1px solid var(--line);border-radius:18px;background:var(--accent-soft);white-space:nowrap;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;cursor:default}
+.credits[hidden]{display:none}
+.credits b{font-size:14px;font-weight:650;color:var(--accent)}
+.credits.over{background:var(--bad-soft)} .credits.over b{color:var(--bad)}
 .banner{border-radius:10px;padding:10px 14px;margin-bottom:8px}
 .banner:last-child{margin-bottom:0}
 .banner.warn{background:var(--warn-soft)} .banner.bad{background:var(--bad-soft)}

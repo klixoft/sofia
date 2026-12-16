@@ -35,6 +35,7 @@ export const MARKUP = `<div class="frame">${SIDE}<div class="app home">
       <button class="btn" id="pause"></button>
       <button class="btn primary" id="check">Check MRM</button>
       <button class="btn icon" id="bell" aria-label="Notices from Sofia" aria-expanded="false">${BELL}<b id="belln"></b></button>
+      <span class="credits" id="credits" hidden></span>
       <span class="avatar" id="me"></span>
       <a class="btn icon quiet" href="/api/auth/signout" title="Sign out" aria-label="Sign out">${SIGNOUT}</a>
     </div>

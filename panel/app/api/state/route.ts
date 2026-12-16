@@ -13,7 +13,15 @@ const IMPORTANT = /^\s*(⚠️|⛔|❌|Stopping the queue|Could not check MRM)/u
 
 type Message = { id: number; thread: number | null; ticket?: string | null; [k: string]: unknown };
 type Card = { id: string; thread: number | null; [k: string]: unknown };
-type State = { alive?: boolean; tickets?: Card[]; [k: string]: unknown };
+type Credits = { used: number; owners: Record<string, number>; limits: Record<string, number> };
+type State = { alive?: boolean; team?: boolean; credits?: Credits; tickets?: Card[]; [k: string]: unknown };
+
+/** The caller's own credits only: in team mode what their tickets cost, else everything this Sofia built. */
+function mine(state: State, who: string) {
+  const c = state.credits, me = who.trim().toLowerCase();
+  if (!c) return null;
+  return { used: state.team ? c.owners?.[me] ?? 0 : c.used, limit: c.limits?.[me] ?? null };
+}
 
 function parse<T>(v: unknown): T | null {
   if (v == null) return null;
@@ -40,5 +48,5 @@ export async function GET(req: NextRequest) {
     ? messages.filter((m) => m.ticket === ticket || (selected?.thread && m.thread === selected.thread)).slice(-FEED)
     : [];
   const notices = messages.filter((m) => !m.thread && !m.ticket && m.from !== "user" && IMPORTANT.test(String(m.text ?? ""))).slice(-NOTICES);
-  return reply({ ...state, now, seen, connected, alive: Boolean(state.alive) && connected, me: who, selected, feed, notices });
+  return reply({ ...state, now, seen, connected, alive: Boolean(state.alive) && connected, me: who, credits: mine(state, who), selected, feed, notices });
 }

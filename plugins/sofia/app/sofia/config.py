@@ -61,6 +61,9 @@ DEFAULTS = {
     "team_secret": None,
     "team_max_per_owner": 2,         # what Sofia starts herself: at most this many of one designer's at once
     "team_max_interactive": 4,       # what people start (their message, a pick, a restart): at most this many at once
+    # credits (sofia/credits.py), shown at the top right of the Vercel panel
+    "credit_usd": 0.15,              # one credit = this much of the API price
+    "credit_limits": {},             # {"anna@studio.com": 2000}; whoever is not here is unlimited
 }
 
 

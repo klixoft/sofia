@@ -5,7 +5,7 @@ import time
 import traceback
 import uuid
 
-from . import config, runner, showcase, team, transcribe
+from . import config, credits, runner, showcase, team, transcribe
 from .telegram import Telegram, TelegramError
 
 PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
@@ -1367,6 +1367,7 @@ class Sofia:
 
     def finish_run(self, t, code):
         result = runner.read_result(t["out"])
+        credits.collect(t)
         status, link, text = runner.parse_answer(result, code)
         log("finished", t["title"], "->", status, "exit", code)
         was_built = t.get("built")
@@ -1493,6 +1494,9 @@ class Sofia:
     def run(self):
         log("Sofia started; workspace", self.cfg["workspace"])
         self.setup_menu()
+        for t in self.state["tickets"].values():
+            if "spent" not in t:   # tickets from before credits were counted
+                credits.collect(t)
         self.adopt()
         while True:
             self.tick()

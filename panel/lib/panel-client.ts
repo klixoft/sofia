@@ -378,6 +378,14 @@ export function start(me: Me): () => void {
       $("#board").innerHTML = `<div class="empty wide">Waiting for Sofia…</div>`;
       return;
     }
+    const cr = s.credits, el = $("#credits");
+    el.hidden = !cr;
+    if (cr) {
+      const n = (x: number) => x.toLocaleString("en-US"), limit = cr.limit == null ? "Unlimited" : n(cr.limit);
+      el.innerHTML = `<b>${n(cr.used)}</b><span>/ ${limit} credits</span>`;
+      el.title = `Credits: ${n(cr.used)} used of ${cr.limit == null ? "an unlimited amount" : limit}`;
+      el.classList.toggle("over", cr.limit != null && cr.used >= cr.limit);
+    }
     $("#alive").className = !s.alive ? "down" : s.paused ? "paused" : "";
     $("#status").textContent = !s.connected ? "Offline" : !s.alive ? "Not responding" : s.paused ? "Paused" : "";   // online: the green dot on the logo says it
     const why = ({ limit: "Claude usage limit reached", user: "by you", sofia: "stopped after a failure" } as any)[s.paused_by] || "";
