@@ -5,7 +5,7 @@ import time
 import traceback
 import uuid
 
-from . import config, credits, runner, showcase, team, transcribe
+from . import config, credits, runner, showcase, transcribe
 from .telegram import Telegram, TelegramError
 
 PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
@@ -103,7 +103,6 @@ class Sofia:
         self.procs = {}   # ticket_id or "poll" -> Popen (None for a run adopted after a restart)
         self.chat = self.cfg["chat_id"]
         self.alerts = {}          # alert text -> when it was last sent
-        self.team_runs = {}   # procs key -> team.access of a run acting as the ticket's owner (its token file)
         self.helper_since = {}    # "poll" / "handin:<id>" -> when it started
         self.tg_down_since = None
         self.key_pressed = False
@@ -447,7 +446,6 @@ class Sofia:
         if t["id"] in self.procs:
             self.kill(t)
             del self.procs[t["id"]]
-            team.forget(self.team_runs.pop(t["id"], None))
         for key in ("built", "session_id", "link", "pid", "out", "approved_at", "last_activity",
                     "handed_in"):
             t.pop(key, None)
@@ -560,18 +558,10 @@ class Sofia:
         if key in self.procs:
             return
         try:
-            acc = self.owner_access(t, "approve", key)
-        except team.NoAccess as e:
-            return self.handin_problem(t, "MRM did not give me %s's access to hand it in: %s" % (
-                t.get("owner_email") or "the designer", e))
-        try:
-            self.procs[key] = runner.start(runner.handin_cmd(self.cfg, t, acc), config.home(),
+            self.procs[key] = runner.start(runner.handin_cmd(self.cfg, t), config.home(),
                                            config.path("runs", t["id"], "handin.json"))
         except OSError as e:
-            team.forget(acc)
             return self.handin_problem(t, "cannot start Claude Code: %s" % e)
-        if acc:
-            self.team_runs[key] = acc
         self.say("%s\nLink: %s\n%s %s." % (
             head, t["link"], "Same campaign: I leave the link as it is and only move the ticket to" if runner.status_only(t)
             else "Adding it to the ticket's Deliverables and moving the ticket to", status), t)
@@ -858,6 +848,30 @@ class Sofia:
         if self.state.get("keyboard_version") != KEYBOARD_VERSION:
             self.show_keyboard()
 
+    def others(self, rows, me):
+        """The other designers' tickets, only to be looked at on the web panel (the user 2026-12-16): MRM lets nobody
+        but a ticket's own designer move it, so Sofia never takes, builds or announces them."""
+        boards, out = config.boards(self.cfg), []
+        for row in rows:
+            who = runner.owner(row)
+            if not who or not who[1] or who[0] == me or not row.get("ticket_id"):
+                continue
+            board = next((b for b in boards if b["space"].lower() == (row.get("space") or "").lower()), boards[0])
+            tid, title = row["ticket_id"], row.get("title") or row["ticket_id"]
+            out.append({"id": tid if board is boards[0] else "%s@%s" % (tid, board["space"]),
+                        "title": "%s · %s" % (title, board["label"]) if board.get("label") else title,
+                        "owner_email": who[1], "priority": row.get("priority"), "due_date": row.get("due_date"),
+                        "reason": row.get("reason"), "brief_ready": bool(row.get("am_brief_ready")),
+                        "space": board["space"], "rework": (row.get("mrm_status") or "").lower() == board["rework"].lower()})
+        return out
+
+    def leave_others(self, me):
+        """Team mode (0.1.62-0.1.64, removed) took every designer's tickets: those never started leave the list."""
+        for tid, t in list(self.state["tickets"].items()):
+            if (t.get("owner_id") not in (None, me) and t["state"] in ("backlog", "hold", "queued")
+                    and not t.get("runs") and tid not in self.procs):
+                del self.state["tickets"][tid]
+
     def finish_poll(self, exit_code):
         self.drop("poll_note")   # the previous check's notes are done with
         out = config.path("runs", "poll.json")
@@ -875,10 +889,10 @@ class Sofia:
             return self.poll_problem(str(why)[:500])
         me = me.strip()
         self.state["me"] = me
-        # team mode: every ticket that has an owner (its designer, or its assignee where the board has none);
-        # otherwise only Sofia's own login's, as before
-        tickets = [row for row in tickets
-                   if (runner.owner(row) if team.enabled(self.cfg) else runner.mine(row, me))]
+        if tickets:   # an empty answer may be an MRM hiccup: the last list stays
+            self.state["others"] = self.others(tickets, me)
+        self.leave_others(me)
+        tickets = [row for row in tickets if runner.mine(row, me)]
         self.state["poll_error"] = None
         first = not self.state["first_poll_done"]
         fresh, listed, rework = [], set(), set()
@@ -898,14 +912,8 @@ class Sofia:
             fields = {"title": title, "priority": item.get("priority"),
                       "due_date": item.get("due_date"), "reason": item.get("reason"),
                       "brief_ready": bool(item.get("am_brief_ready")), "space": board["space"], "mrm_id": mrm}
-            who = runner.owner(item)
-            if who:
-                fields["owner_id"], fields["owner_email"] = who[0], (who[1] or "").strip().lower() or None
-            people = sorted({str(p.get("email") or "").strip().lower() for p in (item.get("people") or [])
-                             if isinstance(p, dict) and "@" in str(p.get("email") or "")} |
-                            ({fields["owner_email"]} if fields.get("owner_email") else set()))
-            if people:
-                fields["people"] = people
+            if runner.owner(item)[1]:
+                fields["owner_email"] = runner.owner(item)[1]
             if showcase.address(item.get("showcase_slug")):
                 fields["showcase"] = showcase.address(item.get("showcase_slug"))
             known = self.state["tickets"].get(tid)
@@ -1118,58 +1126,25 @@ class Sofia:
         # MRM). What the user starts — a ticket picked by a button, /restart, his message in a topic —
         # starts at once, however many are running (the user 2026-12-04: «сколько я запускаю — столько и
         # работает»).
-        # Team mode (team.py) adds two things: a person's own message or pick (the interactive lane) has its own
-        # limit, team_max_interactive, so one busy person can't fill the computer; and what Sofia starts herself
-        # takes turns between designers: at most team_max_per_owner of one person's at once, and the person with
-        # the fewest running goes first. Without team mode the rules above are unchanged.
+        def full():
+            return len(self.running_builds()) >= self.cfg["max_parallel"]
         tickets = self.state["tickets"].values()
-        jobs = []
-        for t in tickets:
-            if (t.get("inbox") and t["id"] not in self.procs and t["state"] in IDLE_STATES
-                    and not ((self.state["paused"] or self.manual()) and t.get("from_mrm"))):
-                jobs.append((t, not t.get("from_mrm"), 0, "\n\n".join(t["inbox"])))
-        for t in tickets:
+        with_feedback = [t for t in tickets
+                         if t.get("inbox") and t["id"] not in self.procs and t["state"] in IDLE_STATES
+                         and not ((self.state["paused"] or self.manual()) and t.get("from_mrm"))]
+        for t in sorted(with_feedback, key=self.order):
+            if t.get("from_mrm") and full():
+                continue
+            self.start_run(t, "\n\n".join(t["inbox"]))
+        queued = sorted([t for t in tickets if t["state"] == "queued"], key=self.order)
+        for t in [t for t in queued if t.get("restart")] + [t for t in queued if not t.get("restart")]:
             # manual mode: a queued ticket is one you picked (the rest wait in the list), so it starts
             # even when trip() took its hand-picked mark (Bud's 2026-11-24: /ready after the limit, stuck)
-            if t["state"] != "queued" or (self.state["paused"] and not t.get("restart")):
+            if self.state["paused"] and not t.get("restart"):
                 continue
-            jobs.append((t, bool(t.get("restart") or self.manual()), 1, None))
-        while jobs:
-            pick = min(jobs, key=self.job_order)
-            jobs.remove(pick)
-            t, interactive, _, feedback = pick
-            if t["id"] in self.procs or not self.room(t, interactive):
+            if not (t.get("restart") or self.manual()) and full():
                 continue
-            t["lane"] = "interactive" if interactive else "background"
-            self.start_run(t, feedback)
-
-    def job_order(self, job):
-        t, interactive, kind, _ = job
-        fair = self.owner_running(t.get("owner_id")) if team.enabled(self.cfg) else 0
-        return (not interactive, fair, kind, not t.get("restart"), self.order(t))
-
-    def owner_running(self, owner):
-        return sum(1 for k in self.running_builds() if (self.state["tickets"].get(k) or {}).get("owner_id") == owner)
-
-    def room(self, t, interactive):
-        running = self.running_builds()
-        if not team.enabled(self.cfg):
-            return interactive or len(running) < self.cfg["max_parallel"]
-        if interactive:
-            return sum(1 for k in running if (self.state["tickets"].get(k) or {}).get("lane") == "interactive") \
-                < int(self.cfg.get("team_max_interactive") or 4)
-        return (sum(1 for k in running if (self.state["tickets"].get(k) or {}).get("lane") != "interactive")
-                < self.cfg["max_parallel"]
-                and self.owner_running(t.get("owner_id")) < int(self.cfg.get("team_max_per_owner") or 2))
-
-    @staticmethod
-    def queue_places(state):
-        """Each waiting ticket's place in the line of what Sofia starts herself: {ticket id: 1, 2, …}. From the
-        saved state alone (the panels read it from disk)."""
-        waiting = [t for t in state["tickets"].values() if t["state"] != "running"
-                   and (t["state"] == "queued" or (t.get("inbox") and t.get("from_mrm")))]
-        waiting.sort(key=lambda t: (not t.get("restart"), Sofia.order(t)))
-        return {t["id"]: n for n, t in enumerate(waiting, 1)}
+            self.start_run(t, None)
 
     def start_run(self, t, feedback, nudge=False, reboot=False):
         resume = bool(t.get("built")) or reboot   # reboot: the same session, even one that built nothing yet
@@ -1209,17 +1184,9 @@ class Sofia:
         for key in ("checked_at", "progress_at", "progress_text", "stall_warned"):
             t.pop(key, None)
         try:
-            acc = self.owner_access(t, "build", t["id"])
-        except team.NoAccess as e:
-            t["state"] = "failed"
-            self.say("I did not start it: MRM did not give me %s's access to this ticket (%s). Nothing was changed."
-                     % (t.get("owner_email") or "the designer", e), t)
-            return
-        try:
-            proc = runner.start(runner.build_cmd(self.cfg, t, prompt, resume, acc),
+            proc = runner.start(runner.build_cmd(self.cfg, t, prompt, resume),
                                 self.cfg["workspace"], t["out"])
         except OSError as e:
-            team.forget(acc)
             t["state"] = "failed"
             self.say("Cannot start Claude Code: %s" % e, t)
             self.trip("Claude Code does not start: %s" % e)
@@ -1227,15 +1194,7 @@ class Sofia:
         t["state"] = "running"
         t["pid"] = proc.pid
         self.procs[t["id"]] = proc
-        if acc:
-            self.team_runs[t["id"]] = acc
         log("started", "resume" if resume else "build", t["title"], "pid", proc.pid)
-
-    def owner_access(self, t, purpose, key):
-        """Team mode, a ticket of another designer: the per-run MRM access as that person (team.access), else None."""
-        if not team.needs_owner(self.cfg, t, self.state.get("me")):
-            return None
-        return team.access(self.cfg, t, purpose, key)
 
     def trip(self, why, limit=False):
         """Stop starting projects when the setup itself is broken or the usage limit is reached.
@@ -1277,7 +1236,6 @@ class Sofia:
                 if proc is not None and time.time() - since > HELPER_TIMEOUT:
                     runner.kill_tree(proc.pid)
                     del self.procs[key]
-                    team.forget(self.team_runs.pop(key, None))
                     self.helper_since.pop(key, None)
                     stuck = "did not answer in %d minutes, I stopped it" % (HELPER_TIMEOUT // 60)
                     if key == "poll":
@@ -1298,11 +1256,9 @@ class Sofia:
                 if ticket and time.time() - ticket.get("started", 0) > limit:
                     self.kill(ticket)
                     del self.procs[key]
-                    team.forget(self.team_runs.pop(key, None))
                     self.timed_out(ticket)
                 continue
             del self.procs[key]
-            team.forget(self.team_runs.pop(key, None))
             self.helper_since.pop(key, None)
             if key == "poll":
                 self.finish_poll(code)
@@ -1390,7 +1346,6 @@ class Sofia:
         if t["id"] in self.procs:
             self.kill(t)
             del self.procs[t["id"]]
-            team.forget(self.team_runs.pop(t["id"], None))
         t["state"] = "manual"
         t["inbox"] = []
         for key in ("revision", "from_mrm", "restart", "offered"):

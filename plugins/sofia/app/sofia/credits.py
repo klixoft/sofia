@@ -21,15 +21,7 @@ def collect(ticket):
 
 
 def snapshot(cfg, state):
-    """For the panel: credits used in all and per ticket owner (team mode), and the limits people have.
-    Nobody in `limits` = unlimited."""
-    total, owners = 0, {}
-    for t in state["tickets"].values():
-        usd = sum((t.get("spent") or {}).values())
-        total += usd
-        owner = (t.get("owner_email") or "").strip().lower()
-        if owner and usd:
-            owners[owner] = owners.get(owner, 0) + usd
-    rate = cfg["credit_usd"]
-    return {"used": round(total / rate), "owners": {k: round(v / rate) for k, v in owners.items()},
+    """For the panel: credits used in all, and the limits people have. Nobody in `limits` = unlimited."""
+    total = sum(usd for t in state["tickets"].values() for usd in (t.get("spent") or {}).values())
+    return {"used": round(total / cfg["credit_usd"]),
             "limits": {str(k).strip().lower(): v for k, v in (cfg.get("credit_limits") or {}).items()}}

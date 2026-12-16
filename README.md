@@ -59,7 +59,8 @@ and shares one Upstash Redis with the site. How to deploy and connect it: [panel
 
 **Whose tickets to show** is picked at the top: everyone, your own, or one designer. Once a day Sofia asks MRM who the
 designers are: whoever had at least 10 tickets on `Design Mockups` in the last 180 days. It is a view, not a permission:
-everyone who can sign in can pick anyone. Other designers' tickets appear only in [team mode](#team-mode).
+everyone who can sign in can pick anyone. Other designers' tickets are there
+only to be looked at: MRM lets nobody but a ticket's own designer move it, so Sofia takes only her own MRM account's.
 
 **Credits** at the top right of that panel show what the campaigns cost: one credit is $0.15 of the Claude API price
 (`credit_usd`). Everyone is unlimited unless `credit_limits` names them.
@@ -139,13 +140,6 @@ not hand it in. `/list` shows it under “You handle them”. Write in its topic
 it at once. It applies from the next run. The agents inside a build (researcher, builders, art director, QA, publisher)
 use the models set in banner-kit. When the limit of one model runs out, Sofia offers the others: pick one and send
 `/ready`.
-
-## Team mode
-
-One Sofia can work the tickets of every designer. She acts in MRM as each ticket's designer, with a short-lived token
-that MRM gives for that ticket. It is off unless `team` is true and `team_secret` is set in `config.json`. Limits:
-`team_max_per_owner` (2 of one designer's projects at once, of those she starts herself) and `team_max_interactive` (4 at
-once, of those people start). Details: `plugins/sofia/app/sofia/team.py`.
 
 ## MRM Lobby v2: campaign chat (staff test)
 

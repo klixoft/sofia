@@ -21,6 +21,8 @@ const SEEN_KEY = "sofia:notices-seen";
 const DRAFTS_KEY = "sofia:request-drafts";
 const VIEW_KEY = "sofia:view";
 const WHO_KEY = "sofia:who";   // whose tickets the board shows: "all", "me" or a designer's e-mail
+// Until Sofia has sent MRM's designers (0.1.64 and later do, once a day) the menu shows these; then hers replace them.
+const DESIGNERS = ["Andrea", "Darlene Yanga", "Emman", "Pavel", "Shayne"];
 
 type Me = { email: string; name: string; image: string };
 
@@ -191,6 +193,11 @@ export function start(me: Me): () => void {
     const main = t.actions.filter((a: any) => a.style === "primary" || a.data.startsWith("mn:"));
     const acts = main.map((a: any) => `<button class="btn small ${a.style}" data-tid="${esc(t.id)}" data-act="${t.actions.indexOf(a)}">${esc(plain(a.text))}</button>`).join("");
     const step = t.state === "running" && t.progress ? `<p class="step">${esc(t.progress.split("\n")[0])}</p>` : "";
+    if (t.view) return `<article class="card look" data-id="${esc(t.id)}">
+      <div class="tags">${tagsOf(t)}${t.due ? `<span class="due">Due ${esc(due(t.due))}</span>` : ""}</div>
+      <h3>${esc(t.title)}</h3>
+      <p class="state"><i></i>${esc(statusOf(t))} · ${esc(people().find((d) => d.email === t.owner)?.name || t.owner)}<span class="lookonly">View only</span></p>
+    </article>`;
     return `<article class="card ${tone(t)} ${sel === t.id ? "sel" : ""}" data-id="${esc(t.id)}" tabindex="0" role="button" aria-label="Open the chat for ${esc(t.title)}">
       <div class="tags">${tagsOf(t)}${t.due ? `<span class="due">Due ${esc(due(t.due))}</span>` : ""}</div>
       <h3>${esc(t.title)}</h3>
@@ -375,23 +382,24 @@ export function start(me: Me): () => void {
   // ---------- whose tickets: every designer MRM knows (Sofia lists them once a day), the signed-in person, everyone ----------
   // A view, not a permission: whoever is signed in may pick anyone.
   const myself = me.email.trim().toLowerCase();
-  const mineToo = (t: any) => t.owner === myself || (t.people || []).includes(myself);   // an account manager's too
+  const mineToo = (t: any) => t.owner === myself;
   let lastWho = "";
   /** MRM's designers, and anyone else who has a ticket here (a new designer). */
   function people(): { name: string; email: string }[] {
-    const list = [...(S.designers || [])];
+    const list = S.designers?.length ? [...S.designers] : DESIGNERS.map((name) => ({ name, email: "name:" + name }));
     for (const t of S.tickets || []) if (t.owner && !list.some((d) => d.email === t.owner)) list.push({ name: t.owner.split("@")[0], email: t.owner });
     return list.sort((a, b) => a.name.localeCompare(b.name));
   }
   function who(): string {
     const designers = people(), known = designers.some((d) => d.email === myself) || (S.tickets || []).some(mineToo);
-    const saved = localStorage.getItem(WHO_KEY);
+    let saved = localStorage.getItem(WHO_KEY);
+    if (saved?.startsWith("name:") && S.designers?.length) saved = designers.find((d) => d.name === saved!.slice(5))?.email || null;   // picked before her list came
     if (saved === "all" || (saved === "me" && known) || designers.some((d) => d.email === saved)) return saved!;
     return known ? "me" : "all";
   }
   function whoPicker(now: string) {
     const designers = people(), known = designers.some((d) => d.email === myself) || (S.tickets || []).some(mineToo);
-    $("#who").hidden = !designers.length;
+    $("#who").hidden = false;
     const option = (value: string, label: string) => `<option value="${esc(value)}">${esc(label)}</option>`;
     const html = option("all", "Everyone") + (known ? option("me", "My tickets") : "")
       + `<optgroup label="Designers">${designers.map((d) => option(d.email, d.name)).join("")}</optgroup>`;
@@ -442,14 +450,14 @@ export function start(me: Me): () => void {
     whoPicker(whose);
     const shown = s.tickets.filter((t: any) => whose === "all" || (whose === "me" ? mineToo(t) : t.owner === whose));
     const person = whose === "all" ? "" : whose === "me" ? "you" : people().find((d) => d.email === whose)?.name || whose;
-    const alone = person && !shown.length && !s.team ? `<div class="banner warn">No tickets for ${esc(person)} here: Sofia takes only her own MRM account's tickets until team mode is on (<code>team</code> in her config.json).</div>` : "";
+    const alone = person && whose !== "me" && !S.others ? `<div class="banner warn">Other designers' tickets are not here yet: Sofia on her computer is an older version and sends only her own. Update her there to 0.1.65 or later.</div>` : "";
     b += alone;
     if ($("#banners").innerHTML !== b) $("#banners").innerHTML = b;
     const running = shown.filter((t: any) => t.state === "running").length;
     const html = COLUMNS.map((col) => {
       const ts = shown.filter((t: any) => col.groups.includes(t.group)).sort(byDue);
       const mine = (col.key === "todo" && (whose === "all" || whose === "me") ? drafts() : []).sort(byDue);
-      const untaken = ts.filter((t: any) => t.group === "new").length;
+      const untaken = ts.filter((t: any) => t.group === "new" && !t.view).length;
       const count = col.key === "work" && !person ? `${running} of ${s.max_parallel}` : String(ts.length + mine.length);
       const tools = `<span class="tools">${col.key === "todo" && untaken > 1 ? `<button class="btn small" data-press="takeall">Take all</button>` : ""}<button class="btn small quiet icon" data-find="${col.key}" aria-label="Search in ${col.title}" title="Search">${FIND}</button></span>`;
       return `<section class="col ${col.key}${ts.length ? " has" : ""}" aria-label="${col.title}">
@@ -474,7 +482,7 @@ export function start(me: Me): () => void {
       });
       board.querySelectorAll("[data-find]").forEach((el: any) => el.onclick = () => find(el.dataset.find, !(el.dataset.find in finding)));
       board.querySelectorAll(".cards").forEach((el: any, i: number) => { el.scrollTop = tops[i] || 0; });
-      board.querySelectorAll(".card").forEach((el: any) => {
+      board.querySelectorAll(".card:not(.look)").forEach((el: any) => {
         const open = () => { if (el.dataset.draft) openRequest(el.dataset.draft); else { closeRequest(); select(el.dataset.id); } };
         el.onclick = (e: any) => { if (e.target.closest("button,a")) return; open(); };
         el.onkeydown = (e: any) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); open(); } };
@@ -483,7 +491,7 @@ export function start(me: Me): () => void {
       board.querySelectorAll("[data-press]").forEach((el: any) => el.onclick = async () => {
         if (!person) return press(el.dataset.press, null, "Take every ticket that is not taken yet?");
         // one person's board: only the tickets on it, never everyone's
-        const ids = shown.filter((t: any) => t.group === "new").map((t: any) => t.id);
+        const ids = shown.filter((t: any) => t.group === "new" && !t.view).map((t: any) => t.id);
         if (!confirm(`Take the ${ids.length} tickets shown here for ${person}?`)) return;
         for (const id of ids) await press("take:" + id, null);
       });
@@ -496,6 +504,7 @@ export function start(me: Me): () => void {
   async function load() {
     if (busy) return; busy = true;
     try { S = await api("/api/state" + (sel ? "?ticket=" + encodeURIComponent(sel) : ""));
+      if (S.others) S.tickets = [...S.tickets, ...S.others];   // other designers' tickets: to look at, nothing to press
       // A Sofia older than 0.1.58 does not offer "I'll handle it" on a ticket she has not taken; she accepts the press anyway.
       for (const t of [...(S.tickets || []), S.selected]) if (t?.actions && ["backlog", "hold"].includes(t.state) && !t.actions.some((a: any) => a.data.startsWith("mn:")))
         t.actions.push({ text: "✋ I'll handle it", data: "mn:" + t.id, style: "", confirm: null });

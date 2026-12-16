@@ -195,7 +195,7 @@ DONE_SHOWN = 30
 DONE_DAYS = 21
 
 
-def ticket_card(t, cfg, state, now, places=None):
+def ticket_card(t, cfg, state, now):
     label, group = STATES.get(t["state"], (t["state"], "queue"))
     kind, _ = Sofia.kind(t)
     reason = (t.get("reason") or "").lower()
@@ -231,12 +231,22 @@ def ticket_card(t, cfg, state, now, places=None):
         "minutes": int((now - started) / 60) if t["state"] == "running" and started else None,
         "quiet": int((now - (t.get("last_activity") or started)) / 60) if t["state"] == "running" and started else None,
         "progress": t.get("progress_text") or "", "listed": t.get("listed", True),
-        # team mode: whose ticket it is, everyone MRM ties to it (the panel shows each person theirs), its place in line
-        "owner": t.get("owner_email") or my_email(state), "people": list(t.get("people") or []),
-        "place": (places or {}).get(t["id"]),
+        "owner": t.get("owner_email") or my_email(state),
         "at": max(t.get("approved_at") or 0, t.get("closed_at") or 0, started, t.get("first_seen") or 0),
         "actions": [{"text": a, "data": d, "style": s, "confirm": c} for a, d, s, c in actions],
     }
+
+
+def other_card(t, cfg):
+    """Another designer's ticket: the same card with nothing to press."""
+    brief = (("proactive", "Proactive") if (t.get("reason") or "").lower() == "proactive" else
+             ("ready", "Brief ready") if t.get("brief_ready") else ("notready", "Brief not ready"))
+    return {"id": t["id"], "title": t["title"], "state": "view", "view": True, "group": "new",
+            "label": "Rework needed" if t.get("rework") else "Assigned", "kind": Sofia.kind(t)[0],
+            "brief": brief[0], "brief_label": brief[1], "rework": bool(t.get("rework")),
+            "board": config.board_of(cfg, t).get("label") or "", "priority": t.get("priority") or "",
+            "due": t.get("due_date") or "", "owner": t["owner_email"], "link": "", "showcase": "", "thread": None,
+            "minutes": None, "quiet": None, "progress": "", "listed": True, "at": 0, "actions": []}
 
 
 def my_email(state):
@@ -254,9 +264,8 @@ def snapshot(chan, ticket=None):
     cfg, state = config.load_config(), config.load_state()
     now = time.time()
     cards = []
-    places = Sofia.queue_places(state)
     for t in state["tickets"].values():
-        card = ticket_card(t, cfg, state, now, places)
+        card = ticket_card(t, cfg, state, now)
         if card["group"] == "new" and not card["listed"]:
             continue   # Sofia's list hides tickets MRM no longer gives you
         if card["group"] == "done" and now - card["at"] > DONE_DAYS * 86400:
@@ -271,7 +280,7 @@ def snapshot(chan, ticket=None):
     polling = not state["paused"] or paused_by == "user"
     selected = next((c for c in cards if c["id"] == ticket), None) if ticket else None
     if ticket and not selected and ticket in state["tickets"]:
-        selected = ticket_card(state["tickets"][ticket], cfg, state, now, places)
+        selected = ticket_card(state["tickets"][ticket], cfg, state, now)
     return {
         "now": now,
         "alive": now - chan.seen < ALIVE_SECONDS,
@@ -285,11 +294,12 @@ def snapshot(chan, ticket=None):
         "next_poll": last_poll + cfg["poll_minutes"] * 60 if polling and last_poll else None,
         "poll_error": state.get("poll_error") or "",
         "max_parallel": cfg["max_parallel"],
-        "team": bool(cfg.get("team")),
         "designers": [{"name": d["name"], "email": d["email"]} for d in state.get("designers") or []],
         "credits": credits.snapshot(cfg, state),
         "workspace": cfg["workspace"],
         "tickets": cards,
+        # other designers' tickets, to look at only; apart from hers, so nothing here can take them
+        "others": [other_card(t, cfg) for t in state.get("others") or [] if t["id"] not in {c["id"] for c in cards}],
         "selected": selected,
         "feed": chan.feed(ticket, selected and selected["thread"]) if ticket else chan.feed(),
     }

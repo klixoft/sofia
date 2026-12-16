@@ -47,7 +47,7 @@ class CreditsTest(unittest.TestCase):
         state = {"tickets": {"a": {"spent": {"s1": 4.5, "s2": 1.5}, "owner_email": "Ann@x.com"},
                              "b": {"spent": {"s3": 3.0}}, "c": {}}}
         self.assertEqual(credits.snapshot(cfg, state),
-                         {"used": 60, "owners": {"ann@x.com": 40}, "limits": {"bob@x.com": 100}})
+                         {"used": 60, "limits": {"bob@x.com": 100}})
 
 
 if __name__ == "__main__":
