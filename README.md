@@ -88,15 +88,18 @@ only to be looked at: MRM lets nobody but a ticket's own designer move it, so So
 |---|---|---|
 | New tickets | Takes proactive ones at once; RFPs and tickets with no type once they are brief ready | Sends them with a button and starts what you pick |
 | Revisions from MRM | Starts them herself | Sends them with a button |
+| A question from the agent | Not asked: it decides by the brief, publishes the campaign as it is and lists the open points | Sends it and waits for your answer |
 | A finished project | Hands it in to MRM herself | Waits for you to press “Approve”, then hands it in |
 
-If the agent has a question, Sofia sends it and waits for your answer in both modes.
+In auto mode a project stops only when there is nothing to publish or no way to publish it (no brief, a lost connector,
+an agency with no company in Flow): then it is marked failed, with the reason. Switching to auto mode also moves on the
+projects that were waiting for your answer.
 
 **How many at once.** What she starts herself is limited to 4 projects at a time (`max_parallel`), by priority, then by
 due date. What you start (a button, `/restart`, a message in a project's topic) starts at once, with no limit.
 
 **Topics.** Each project has its own topic in the Telegram group: progress every 10 minutes, a warning when the session
-has been silent for 20 minutes, the agent's questions, and the result with the Flow link. Text, photos and files you
+has been silent for 20 minutes, the agent's questions (manual mode), and the result with the Flow link. Text, photos and files you
 send there go to the same session. If you write in the group itself, she asks which ticket the message is for.
 
 **Handing in.** She adds the Flow link to the ticket's Deliverables and changes the status. After revisions to the same

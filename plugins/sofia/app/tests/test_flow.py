@@ -168,11 +168,17 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(refused["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "ap:t-low")
         self.assertFalse(low.get("handed_in"))
         os.environ.pop("FAKE_HANDIN")
-        # auto mode: a ticket that appears later starts by itself, and its question waits for the user
-        self.mode("auto")
+        # manual mode: a question waits for the user
         self.set_tickets([{"ticket_id": "t-new", "title": "New ASKS Brand", "priority": "medium", "reason": "proactive"}])
         self.fake.push(message={"message_id": 502, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/poll"})
-        self.spin(lambda: "t-new" in tickets and self.state("t-new") == "question")
+        self.spin(lambda: "t-new" in tickets)
+        self.fake.push(callback_query={"id": "c4", "from": {"id": USER}, "data": "take:t-new", "message": {"message_id": 4}})
+        self.spin(lambda: self.state("t-new") == "question")
+        for _ in range(5):
+            self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.state("t-new"), "question")
+        asking = [c["args"] for c in self.claude_calls() if '"New ASKS Brand"' in c["args"][1]][0]
+        self.assertNotIn("AUTO MODE", asking[asking.index("--append-system-prompt") + 1])
         asked = [m for m in self.fake.sent() if m.get("message_thread_id") == tickets["t-new"]["thread_id"]][-1]["text"]
         self.assertIn("Which video", asked)
         self.assertIn("No Flow link yet", asked)     # a question always says where the link stands
@@ -192,6 +198,54 @@ class FlowTest(unittest.TestCase):
         self.assertIn("url='https://flow.example/c/1'", handin[0])
         self.assertTrue(any("Auto mode: handing it in to MRM" in m["text"] for m in self.fake.sent()))
         self.assertFalse(any("ap:au" in json.dumps(m.get("reply_markup") or {}) for m in self.fake.sent()))
+
+    def decided(self):
+        return [c["args"] for c in self.claude_calls() if "--resume" in c["args"] and "nobody will answer" in c["args"][1]]
+
+    def take_asking(self):
+        self.set_tickets([{"ticket_id": "q", "title": "ASKS Brand"}])
+        self.spin(lambda: "q" in self.sofia.state["tickets"])
+        self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:q", "message": {"message_id": 1}})
+        return self.sofia.state["tickets"]["q"]
+
+    def test_auto_mode_never_waits_for_an_answer(self):
+        # the user 2026-12-17: an unclear brief is published as it is, the manager asks for revisions
+        t = self.take_asking()
+        self.spin(lambda: self.finished("q"))
+        self.assertEqual(len(self.decided()), 1)
+        self.assertEqual(t["link"], "https://flow.example/c/1")
+        self.assertFalse(any("Answer in this topic" in m["text"] for m in self.fake.sent()))
+        build = [c["args"] for c in self.claude_calls() if "--session-id" in c["args"]][0]
+        self.assertIn("AUTO MODE", build[build.index("--append-system-prompt") + 1])
+
+    def test_auto_mode_still_asking_with_a_campaign_is_handed_in(self):
+        os.environ["FAKE_RESUME"] = "Built. Is the sky ok?\nSOFIA_STATUS: question\nSOFIA_LINK: https://flow.example/c/2"
+        self.addCleanup(os.environ.pop, "FAKE_RESUME", None)
+        t = self.take_asking()
+        self.spin(lambda: self.finished("q"))
+        self.assertEqual((len(self.decided()), t["link"]), (1, "https://flow.example/c/2"))
+
+    def test_auto_mode_without_any_campaign_stops_after_two_tries(self):
+        os.environ["FAKE_RESUME"] = "Where is the brief?\nSOFIA_STATUS: question"
+        self.addCleanup(os.environ.pop, "FAKE_RESUME", None)
+        self.take_asking()
+        self.spin(lambda: any("Answer in this topic" in m["text"] for m in self.fake.sent()))
+        for _ in range(5):
+            self.sofia.tick(tg_timeout=0)
+        self.assertEqual((self.state("q"), len(self.decided())), ("question", 2))
+
+    def test_switching_to_auto_moves_on_a_waiting_question(self):
+        self.mode("manual")
+        self.take_asking()
+        self.spin(lambda: self.state("q") == "question")
+        self.sofia.state["paused"], self.sofia.state["paused_by"] = True, "limit"
+        self.mode("auto")
+        for _ in range(5):
+            self.sofia.tick(tg_timeout=0)
+        self.assertEqual(self.decided(), [])       # nothing runs at the usage limit
+        self.sofia.state["paused"] = False
+        self.spin(lambda: self.finished("q"))
+        self.assertEqual(len(self.decided()), 1)
 
     def test_a_session_that_stops_midway_is_continued(self):
         """No SOFIA_STATUS line and no link = the session stopped in the middle: Sofia resumes it herself."""

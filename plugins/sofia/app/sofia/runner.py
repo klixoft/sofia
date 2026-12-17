@@ -39,6 +39,22 @@ The user reads ONLY your final message of each turn, in Sofia's chat (Telegram o
 SOFIA_STATUS: done | question | failed | manual
 SOFIA_LINK: <the campaign's PREVIEW link, when one exists>"""
 
+# Added after PROTOCOL in auto mode only (the user 2026-12-17: tickets hung in auto mode on questions; «она должна
+# сразу выкладывать компанию … если менеджер или клиент захотят поправить - они попросят правки»). Manual mode asks.
+AUTO = """AUTO MODE is on (SOFIA_MODE=auto): nobody will answer a question, so never end a turn with one. This
+replaces every place above, in banner-kit or in a skill that says to ask, to wait for the user or to end with
+SOFIA_STATUS: question. It lifts only the waiting, no other rule.
+- Build by the brief. Unclear, contradictory or missing in it: decide yourself, the reading closest to the brief.
+- Something the brief asks cannot be made as written (a Flow limit, a kit rule, a picture or a feed you cannot get):
+  try the real ways first, then make the closest thing that works, or leave that one thing out. Never invent facts
+  (prices, dates, addresses, claims): leave them out.
+- Publish the campaign to Flow and end with SOFIA_STATUS: done and its link. In the final message list under "Open
+  points" what you decided, replaced or left out, as statements, not questions. The manager or the client asks for
+  revisions if they want something else.
+- SOFIA_STATUS: failed, naming the reason in one line, ONLY when there is nothing to publish or no way to publish it:
+  no brief or no revisions to be found anywhere, no campaign to apply revisions to, a connector that stays lost after
+  retries, an agency that has no company in Flow."""
+
 POLL_SCHEMA = {
     "type": "object",
     "properties": {"tickets": {"type": "array", "items": {
@@ -325,7 +341,7 @@ def showcases_cmd(cfg, ids):
 def build_cmd(cfg, ticket, prompt, resume):
     cmd = [cfg["claude_bin"], "-p", prompt, "--output-format", "json",
            "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
-           "--append-system-prompt", PROTOCOL]
+           "--append-system-prompt", PROTOCOL if cfg.get("mode") == "manual" else PROTOCOL + "\n\n" + AUTO]
     if resume:
         cmd += ["--resume", ticket["session_id"]]
     else:
@@ -337,7 +353,7 @@ def build_cmd(cfg, ticket, prompt, resume):
     return cmd + list(cfg.get("extra_build_args") or [])
 
 
-def start(cmd, cwd, out_path):
+def start(cmd, cwd, out_path, mode=None):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     out = open(out_path, "wb")
     err = open(out_path + ".log", "wb")
@@ -345,6 +361,8 @@ def start(cmd, cwd, out_path):
     # (2026-11-21, Cars.com: the publisher was cut mid-check, no link was sent). 0 = wait for them.
     # SOFIA_RUN=1: banner-kit's hooks/sofia_guard.py denies every kit / plugin change in this session (2026-11-25).
     env = dict(os.environ, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="0", SOFIA_RUN="1")
+    if mode:   # banner-kit: in auto mode an open point never waits for an answer (references/mrm-ticket.md)
+        env["SOFIA_MODE"] = mode
     extra = {"start_new_session": True}
     if WINDOWS:
         # no console window per session, its own process group (killed as a tree by kill_tree), files read as

@@ -38,7 +38,7 @@ class RebootTest(unittest.TestCase):
         self.boot = self.now - 120   # the PC came back two minutes ago
         self.alive = set()
 
-        def start(cmd, cwd, out):
+        def start(cmd, cwd, out, mode=None):
             self.started.append(cmd)
             return FakeProc()
         for name, fake in (("boot_time", lambda: self.boot), ("start", start),

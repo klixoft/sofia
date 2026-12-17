@@ -45,6 +45,8 @@ elif "BROKEN" in prompt:
 elif "STALLS" in prompt and "--resume" not in args:
     print(json.dumps({"type": "result", "is_error": False,
                       "result": "Uploading to Flow: waiting for the publisher to report the link."}))
+elif "--resume" in args and os.environ.get("FAKE_RESUME"):
+    print(json.dumps({"type": "result", "is_error": False, "result": os.environ["FAKE_RESUME"]}))
 elif "--resume" in args:
     print(json.dumps({"type": "result", "is_error": False, "session_id": args[args.index("--resume") + 1],
                       "result": "Fixed the headline.\nSOFIA_STATUS: done\nSOFIA_LINK: https://flow.example/c/1"}))

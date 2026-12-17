@@ -31,6 +31,13 @@ NUDGE = ("Sofia (automatic, not the user): your last turn ended WITHOUT the SOFI
          "the subagents' results), finish what is left yourself, and end with the full final message, "
          "the SOFIA_STATUS line and the campaign's PREVIEW link in SOFIA_LINK. Do not end the turn while "
          "a subagent is still running.")
+# auto mode: a session that ended with a question goes on without an answer (the user 2026-12-17)
+DECIDE = ("Sofia (automatic, not the user): AUTO MODE, nobody will answer your question. Decide it yourself, the way "
+          "closest to the brief; what cannot be made as written gets the closest thing that works or is left out. "
+          "Finish what is left, publish the campaign to Flow and end with SOFIA_STATUS: done and the PREVIEW link in "
+          "SOFIA_LINK; list what you decided, replaced or left out as open points, not questions. The manager or the "
+          "client will ask for revisions if they want something else. SOFIA_STATUS: failed with the reason ONLY when "
+          "there is nothing to publish or no way to publish it.")
 # the computer restarted under a live run (Windows Update / a restart from the Start menu, 2026-12-08: Tim
 # Hortons in QA review, Nikon): the session's work on disk survives, so the same session goes on once by itself
 REBOOT_NUDGE = ("Sofia (automatic, not the user): the computer RESTARTED while you were working, and every process "
@@ -379,7 +386,8 @@ class Sofia:
         cur = self.cfg.get("mode") or "auto"
         return self.say("Mode now: %s.\n🤖 Automatic: I take new tickets myself (proactive at once, RFP "
                         "once it has brief ready), apply Rework Needed revisions myself and hand finished projects "
-                        "in to MRM myself (link in Deliverables, status to review).\n✋ Manual: I only report new "
+                        "in to MRM myself (link in Deliverables, status to review). No questions: what is unclear I decide "
+                        "by the brief and list as open points.\n✋ Manual: I only report new "
                         "tickets and Rework Needed with a button, start what you pick, and hand in to MRM when you "
                         "press Approve. Your revisions in the topics are applied in both modes." % self.mode_label(),
                         ticket, buttons=[(("✓ " if m == cur else "") + self.mode_label(m).capitalize(), "mo:" + m)
@@ -1006,7 +1014,7 @@ class Sofia:
                             % (config.board_of(self.cfg, t)["rework"], ": " + t["link"] if t.get("link") else ""),
                             t, buttons=[("🔁 Apply revisions", "rw:" + t["id"])])
         self.say("The ticket came back to %s 🔁\nReading the client's comments in the showcase and the brief, applying the revisions to the same "
-                 "campaign%s. I will send the link with the “Approve” button. If the revisions came separately, "
+                 "campaign%s, then handing it in to MRM again. If the revisions came separately, "
                  "write them or attach the PDF in this topic."
                  % (config.board_of(self.cfg, t)["rework"], ": " + t["link"] if t.get("link") else ""), t)
 
@@ -1136,6 +1144,20 @@ class Sofia:
             if t.get("from_mrm") and full():
                 continue
             self.start_run(t, "\n\n".join(t["inbox"]))
+        # auto mode never waits for an answer (the user 2026-12-17): a question is sent back to its session, also
+        # one asked before the update or in manual mode. Like an unfinished session, it goes on under the user's pause.
+        if not self.manual() and (not self.state["paused"] or self.state.get("paused_by") == "user"):
+            asked = [t for t in tickets if t["state"] == "question" and t.get("built") and t["id"] not in self.procs
+                     and not t.get("inbox") and t.get("decided", 0) < MAX_NUDGES
+                     and (t.get("listed", True) or t.get("revision"))]
+            for t in sorted(asked, key=self.order):
+                if full():
+                    break
+                t["decided"] = t.get("decided", 0) + 1
+                log("question in auto mode", t["title"], "-> decide", t["decided"])
+                self.say("🤖 Auto mode: the agent had a question. It goes on without an answer: it decides by the "
+                         "brief, publishes, and lists the open points.", t, silent=True)
+                self.start_run(t, "", nudge=DECIDE)
         queued = sorted([t for t in tickets if t["state"] == "queued"], key=self.order)
         for t in [t for t in queued if t.get("restart")] + [t for t in queued if not t.get("restart")]:
             # manual mode: a queued ticket is one you picked (the rest wait in the list), so it starts
@@ -1146,7 +1168,7 @@ class Sofia:
                 continue
             self.start_run(t, None)
 
-    def start_run(self, t, feedback, nudge=False, reboot=False):
+    def start_run(self, t, feedback, nudge=None, reboot=False):
         resume = bool(t.get("built")) or reboot   # reboot: the same session, even one that built nothing yet
         if resume and not reboot and t.get("revision") and not runner.transcript_path(t.get("session_id")):
             resume = False   # the old session is gone (another computer, cleaned up): a new one
@@ -1154,10 +1176,12 @@ class Sofia:
             t["reboot_resumed"] = True   # once per run: dying again is a failure, as before
         else:
             t.pop("reboot_resumed", None)
+            if not nudge:
+                t.pop("decided", None)   # new work: its questions are counted from zero
         if reboot:
             prompt = REBOOT_NUDGE
         elif nudge:
-            prompt = NUDGE
+            prompt = nudge
         elif resume:
             prompt = feedback if t.get("revision") else "Message from the user (Telegram):\n" + feedback
         elif t.get("revision"):
@@ -1185,7 +1209,7 @@ class Sofia:
             t.pop(key, None)
         try:
             proc = runner.start(runner.build_cmd(self.cfg, t, prompt, resume),
-                                self.cfg["workspace"], t["out"])
+                                self.cfg["workspace"], t["out"], mode="manual" if self.manual() else "auto")
         except OSError as e:
             t["state"] = "failed"
             self.say("Cannot start Claude Code: %s" % e, t)
@@ -1393,13 +1417,19 @@ class Sofia:
                                                      or self.state.get("paused_by") == "user"):
                 t["nudges"] = t.get("nudges", 0) + 1
                 log("unfinished", t["title"], "-> continue", t["nudges"])
-                self.start_run(t, "", nudge=True)
+                self.start_run(t, "", nudge=NUDGE)
                 return
             t["state"] = "question"
             self.say("The session stopped without finishing the work or sending a link ⚠️\nThe last thing it "
                      "wrote:\n%s\n\nWrite “continue” here and I will see it through." % text[:1200], t)
             return
         t.pop("nudges", None)
+        if status == "question" and not self.manual():
+            if t.get("decided") and link:   # told to decide, published, and still asks: the campaign goes in as it is
+                status = "done"
+            elif t.get("decided", 0) < MAX_NUDGES:
+                t["state"] = "question"     # schedule() sends it back to decide
+                return
         if status == "question":
             t["state"] = "question"
             # the campaign may already be in Flow while she asks (Midwest 2026-11-24): show its link
