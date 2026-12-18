@@ -63,8 +63,9 @@ everyone who can sign in can pick anyone. Other designers' tickets are there
 only to be looked at: MRM lets nobody but a ticket's own designer move it, so Sofia takes only her own MRM account's.
 
 **Credits** at the top right of that panel show what the campaigns cost: one credit is $0.15 of the Claude API price
-(`credit_usd`). Everyone is unlimited unless `credit_limits` names them: with a limit the counter shows what is left of it and goes down;
-with no limit it shows what was used. The Done column lists the newest project first.
+(`credit_usd`). The counter goes down: it shows what is left of the month's balance (`credit_monthly`, 10,000), and starts again on the
+1st. `credit_limits` gives a person their own monthly balance; `credit_monthly` null = unlimited, the counter then shows
+what was used. The Done column lists the newest project first.
 
 ## How she works
 
@@ -189,8 +190,8 @@ Settings in `config.json`, all optional (defaults in brackets):
 - **Work:** `mode` (auto), `max_parallel` (4), `poll_minutes` (30), `boards`, `build_model`, `permission_mode` (auto)
 - **Reports and limits, in minutes:** `progress_minutes` (10), `stall_minutes` (20), `run_timeout_minutes` (240)
 - **Connection:** `channel` (`web` on Windows, `telegram` elsewhere), `web_port` (8788), `mrm_server`, `transcribe_cmd`
-- **Credits:** `credit_usd` (0.15, the price of one credit), `credit_limits` (`{"email": credits}`; whoever is not listed
-  is unlimited)
+- **Credits:** `credit_usd` (0.15, the price of one credit), `credit_monthly` (10000 a month; null = unlimited),
+  `credit_limits` (`{"email": credits}`, a person's own monthly balance)
 
 All of them, with comments: `plugins/sofia/app/sofia/config.py`.
 

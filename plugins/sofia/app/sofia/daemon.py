@@ -1518,7 +1518,7 @@ class Sofia:
         log("Sofia started; workspace", self.cfg["workspace"])
         self.setup_menu()
         for t in self.state["tickets"].values():
-            if "spent" not in t:   # tickets from before credits were counted
+            if "spent_month" not in t:   # tickets from before credits (0.1.6x) or their months (0.1.68) were counted
                 credits.collect(t)
         if "others" not in self.state:   # updated from before 0.1.65: ask MRM now, not at the next half hour
             self.state["last_poll"] = 0

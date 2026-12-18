@@ -422,10 +422,10 @@ export function start(me: Me): () => void {
     el.hidden = !cr;
     if (cr) {
       // a balance counts DOWN (the user 2026-12-18): what is left of the limit; with no limit there is nothing to count from
-      const n = (x: number) => x.toLocaleString("en-US"), left = cr.limit == null ? null : Math.max(0, cr.limit - cr.used);
+      const n = (x: number) => x.toLocaleString("en-US"), spent = cr.month ?? cr.used, left = cr.limit == null ? null : Math.max(0, cr.limit - spent);
       el.innerHTML = left == null ? `<b>${n(cr.used)}</b><span>/ Unlimited credits</span>` : `<b>${n(left)}</b><span>/ ${n(cr.limit)} credits left</span>`;
-      el.title = left == null ? `Credits: ${n(cr.used)} used, no limit` : `Credits: ${n(left)} left of ${n(cr.limit)} (${n(cr.used)} used)`;
-      el.classList.toggle("over", cr.limit != null && cr.used >= cr.limit);
+      el.title = left == null ? `Credits: ${n(cr.used)} used, no limit` : `Credits: ${n(left)} left of ${n(cr.limit)}${cr.month == null ? "" : " this month"} (${n(spent)} used)${cr.month == null ? "" : ". A new balance on the 1st."}`;
+      el.classList.toggle("over", cr.limit != null && spent >= cr.limit);
     }
     $("#alive").className = !s.alive ? "down" : s.paused ? "paused" : "";
     $("#status").textContent = !s.connected ? "Offline" : !s.alive ? "Not responding" : s.paused ? "Paused" : "";   // online: the green dot on the logo says it

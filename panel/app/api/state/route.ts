@@ -13,14 +13,14 @@ const IMPORTANT = /^\s*(⚠️|⛔|❌|Stopping the queue|Could not check MRM)/u
 
 type Message = { id: number; thread: number | null; ticket?: string | null; [k: string]: unknown };
 type Card = { id: string; thread: number | null; [k: string]: unknown };
-type Credits = { used: number; limits: Record<string, number> };
+type Credits = { used: number; month?: number; monthly?: number | null; limits: Record<string, number> };
 type State = { alive?: boolean; credits?: Credits; tickets?: Card[]; others?: Card[]; [k: string]: unknown };
 
-/** Everything this Sofia built, and the caller's own limit only. */
+/** Everything this Sofia built, this month's part, and the caller's own monthly balance only (a Sofia older than 0.1.68 sends no month). */
 function mine(state: State, who: string) {
   const c = state.credits, me = who.trim().toLowerCase();
   if (!c) return null;
-  return { used: c.used, limit: c.limits?.[me] ?? null };
+  return { used: c.used, month: c.month ?? null, limit: c.limits?.[me] ?? c.monthly ?? null };
 }
 
 function parse<T>(v: unknown): T | null {

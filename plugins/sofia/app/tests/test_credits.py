@@ -47,7 +47,24 @@ class CreditsTest(unittest.TestCase):
         state = {"tickets": {"a": {"spent": {"s1": 4.5, "s2": 1.5}, "owner_email": "Ann@x.com"},
                              "b": {"spent": {"s3": 3.0}}, "c": {}}}
         self.assertEqual(credits.snapshot(cfg, state),
-                         {"used": 60, "limits": {"bob@x.com": 100}})
+                         {"used": 60, "month": 0, "monthly": 10000, "limits": {"bob@x.com": 100}})
+
+    def test_the_balance_is_counted_by_month(self):
+        import time
+        from sofia import config, credits
+        now, last = credits.month_of(), credits.month_of(time.time() - 40 * 86400)
+        self.run_file("a", 1, "s1", 3.0)
+        os.utime(config.path("runs", "a", "run-1.json"), (time.time() - 40 * 86400,) * 2)
+        self.run_file("a", 2, "s1", 4.5)    # resumed this month: only the new 1.5 is this month's
+        t = {"id": "a", "spent": {"s1": 4.5}}        # counted before months were kept
+        credits.collect(t)
+        self.assertEqual(t["spent_month"], {last: 3.0, now: 1.5})
+        self.run_file("a", 3, "s1", 6.0)
+        credits.collect(t)
+        credits.collect(t)                  # read twice: counted once
+        self.assertEqual(t["spent_month"], {last: 3.0, now: 3.0})
+        snap = credits.snapshot(dict(config.DEFAULTS), {"tickets": {"a": t}})
+        self.assertEqual((snap["used"], snap["month"]), (40, 20))
 
 
 if __name__ == "__main__":
