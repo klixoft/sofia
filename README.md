@@ -63,7 +63,8 @@ everyone who can sign in can pick anyone. Other designers' tickets are there
 only to be looked at: MRM lets nobody but a ticket's own designer move it, so Sofia takes only her own MRM account's.
 
 **Credits** at the top right of that panel show what the campaigns cost: one credit is $0.15 of the Claude API price
-(`credit_usd`). Everyone is unlimited unless `credit_limits` names them.
+(`credit_usd`). Everyone is unlimited unless `credit_limits` names them: with a limit the counter shows what is left of it and goes down;
+with no limit it shows what was used. The Done column lists the newest project first.
 
 ## How she works
 

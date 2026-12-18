@@ -421,9 +421,10 @@ export function start(me: Me): () => void {
     const cr = s.credits, el = $("#credits");
     el.hidden = !cr;
     if (cr) {
-      const n = (x: number) => x.toLocaleString("en-US"), limit = cr.limit == null ? "Unlimited" : n(cr.limit);
-      el.innerHTML = `<b>${n(cr.used)}</b><span>/ ${limit} credits</span>`;
-      el.title = `Credits: ${n(cr.used)} used of ${cr.limit == null ? "an unlimited amount" : limit}`;
+      // a balance counts DOWN (the user 2026-12-18): what is left of the limit; with no limit there is nothing to count from
+      const n = (x: number) => x.toLocaleString("en-US"), left = cr.limit == null ? null : Math.max(0, cr.limit - cr.used);
+      el.innerHTML = left == null ? `<b>${n(cr.used)}</b><span>/ Unlimited credits</span>` : `<b>${n(left)}</b><span>/ ${n(cr.limit)} credits left</span>`;
+      el.title = left == null ? `Credits: ${n(cr.used)} used, no limit` : `Credits: ${n(left)} left of ${n(cr.limit)} (${n(cr.used)} used)`;
       el.classList.toggle("over", cr.limit != null && cr.used >= cr.limit);
     }
     $("#alive").className = !s.alive ? "down" : s.paused ? "paused" : "";
@@ -459,7 +460,8 @@ export function start(me: Me): () => void {
     if ($("#banners").innerHTML !== b) $("#banners").innerHTML = b;
     const running = shown.filter((t: any) => t.state === "running").length;
     const html = COLUMNS.map((col) => {
-      const ts = shown.filter((t: any) => col.groups.includes(t.group)).sort(byDue);
+      // Done: the newest on top (the user 2026-12-18), by when it was handed in or last worked on; the others by due date
+      const ts = shown.filter((t: any) => col.groups.includes(t.group)).sort(col.key === "done" ? (a: any, b: any) => (b.at || 0) - (a.at || 0) : byDue);
       const mine = (col.key === "todo" && (whose === "all" || whose === "me") ? drafts() : []).sort(byDue);
       const untaken = ts.filter((t: any) => t.group === "new" && !t.view).length;
       const count = col.key === "work" && !person ? `${running} of ${s.max_parallel}` : String(ts.length + mine.length);
