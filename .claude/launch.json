@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "panel-demo",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "panel", "run", "dev", "--", "--port", "3100"],
+      "env": { "SOFIA_DEMO": "1" },
+      "port": 3100
+    }
+  ]
+}

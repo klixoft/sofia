@@ -6,6 +6,7 @@ import Resend from "next-auth/providers/resend";
 import { UpstashRedisAdapter } from "@auth/upstash-redis-adapter";
 import { redis } from "@/lib/redis";
 import { allowed } from "@/lib/allow";
+import { DEMO, DEMO_USER } from "@/lib/demo";
 
 // Sign-in methods turn on by their variables in Vercel (see README.md):
 //   Google           AUTH_GOOGLE_ID, AUTH_GOOGLE_SECRET
@@ -34,6 +35,7 @@ export type Member = { email: string; name: string; image: string };
 
 /** The signed-in team member with the name and photo their sign-in gave (Google, Microsoft), for the header. */
 export async function profile(): Promise<Member | null> {
+  if (DEMO) return DEMO_USER;
   const session = await auth();
   const address = session?.user?.email ?? null;
   if (!address || !allowed(address)) return null;
@@ -42,6 +44,7 @@ export async function profile(): Promise<Member | null> {
 
 /** The signed-in team member's address, or null when the request may not use the panel. */
 export async function member(): Promise<string | null> {
+  if (DEMO) return DEMO_USER.email;
   const session = await auth();
   const address = session?.user?.email ?? null;
   return allowed(address) ? address : null;

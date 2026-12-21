@@ -48,5 +48,11 @@ the Claude account signed in there.
 
 ## Local check
 
+**Demo mode**, to try the page on any computer with no Redis and no sign-in: `npm install`, then
+`SOFIA_DEMO=1 npm run dev` and open `http://localhost:3000`. It shows a few sample tickets in the light theme,
+with sample banners, and the chat answers with a canned reply: nothing reaches Sofia or MRM. It never runs in production
+(`next build`, Vercel), and attaching a file does not work in it (no Vercel Blob).
+
+
 `npm install && npm run build`. The page script (`lib/panel-client.ts`), its CSS (`app/panel.css`) and markup
 (`lib/markup.ts`) are copied from the local panel (`plugins/sofia/app/sofia/web.py`): keep them in step.

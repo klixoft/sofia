@@ -167,6 +167,32 @@ Turn it on (once): connect the Redis (`sofia relay <.env file>`), put MRM's `SOF
 
 then delete the file. `sofia lobby off` turns it off. Settings: `lobby_api`, `lobby_timeout_minutes` (30).
 
+## War Room: MRM's doorbell and clients on their own card (0.1.69)
+
+War Room requests are MRM tickets assigned to this account; Sofia builds them like any other. Two things come
+through the same Redis list as the panel's actions (`sofia:actions`):
+
+- **Doorbell** `{"kind": "ring", "ticket", "event", ...}`: new or changed work. Sofia runs her usual MRM check
+  soon instead of at the next `poll_minutes`, at most once a minute (rings close together share one check). A ring
+  only makes her read MRM; any `kind` she does not know is skipped.
+- **A client's message** `{"kind": "send", "client": true, "by", "org", "ticket", "thread", "text"}`:
+  - only on a card whose MRM `company` is in `client_companies` (default `["Warroom"]`), named by `ticket`
+    (and its own `thread`, when given). Otherwise it is dropped and logged.
+  - never a command (`/pause` stays words), no files; a client's `command` or `press` is refused.
+  - it waits on the card: nothing runs until someone at the studio presses **Apply client message** (`ca:`).
+  - the run that takes it in gets **no MRM tools** (`--disallowedTools mcp__<mrm_server>`), and the client's
+    words reach the session quoted, as feedback on that campaign only. The hand-in stays Sofia's own step.
+  - the client reads only "Got it. We’re updating this campaign and will post here when it’s ready."; MRM hides
+    the Apply button inside that message from them.
+- **A client's Rework Needed** (MRM's "Request changes": a comment plus Rework Needed, on a War Room card): Sofia
+  takes it the normal way, but that run also gets no MRM tools. It reads the client's comments from the showcase's
+  public page (`sofia showcase`), quoted as data.
+
+The MRM check also keeps each ticket's `company`, `made_by` and `kind` (stored as `mrm_kind`).
+
+The showcase's public API is read at `mrm-api.sofiapulse.com` (was `api.beepath.io`). The Lobby chat's
+`lobby_api` still says `api.beepath.io`: `/api/sofia/lobby-grant` never shipped on either name.
+
 ## Limitations
 
 - **One computer.** The journal of taken tickets is local, and a Telegram bot delivers messages to one receiver only: two

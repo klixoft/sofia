@@ -58,6 +58,9 @@ DEFAULTS = {
     "credit_usd": 0.15,              # one credit = this much of the API price
     "credit_monthly": 10000,         # the balance of a month (the user 2026-12-18); None = unlimited
     "credit_limits": {},             # {"anna@studio.com": 2000}: that person's own monthly balance
+    # clients who may write on their own card through MRM (War Room, 2026-12-19): the MRM `company` of the
+    # tickets they may write on. Their messages wait for someone at the studio to press "Apply client message".
+    "client_companies": ["Warroom"],
 }
 
 

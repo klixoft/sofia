@@ -126,13 +126,14 @@ class WebChannel:
             self.pending.append(update)
             self.cond.notify_all()
 
-    def write(self, text, ticket=None, thread=None, attachment=None, by=None):
+    def write(self, text, ticket=None, thread=None, attachment=None, by=None, client=None):
         """The user wrote (or pressed a control, text = a /command). Commands are not kept in the feed,
-        just as the bot deletes them in Telegram. `by` = who wrote it, from the Vercel panel's sign-in."""
+        just as the bot deletes them in Telegram. `by` = who wrote it, from the Vercel panel's sign-in.
+        client = {"by", "org"}: a client wrote through MRM; never a command, Sofia holds it for the studio."""
         text = (text or "").strip()
         with self.cond:
             mid = self._new_id()
-            if not text.startswith("/"):
+            if client or not text.startswith("/"):
                 shown = text + ("\n📎 " + attachment[1] if attachment else "")
                 self.messages.append({"id": mid, "thread": thread, "ticket": ticket, "from": "user",
                                       "by": by or None, "time": time.time(), "text": shown.strip(),
@@ -148,7 +149,13 @@ class WebChannel:
             msg["sofia_ticket"] = ticket
         if attachment:
             msg["document"] = {"file_id": attachment[0], "file_name": attachment[1]}
+        if client:
+            msg["sofia_client"] = dict(client)
         self._push({"message": msg})
+
+    def ring(self, a):
+        """MRM's doorbell: new or changed work on a ticket. Sofia checks MRM soon (daemon.on_ring)."""
+        self._push({"ring": {k: str(a.get(k) or "")[:300] for k in ("ticket", "event", "title", "source")}})
 
     def press(self, data, message_id=None, wait=8):
         """A button: under one of Sofia's messages (message_id) or on a project's card. -> Sofia's note."""
@@ -217,6 +224,8 @@ def ticket_card(t, cfg, state, now):
         actions.append(("🔁 Apply revisions", "rw:" + t["id"], "primary", None))
     if t["state"] == "review":
         actions.append(("✅ Approve and hand in to MRM", "ap:" + t["id"], "primary", None))
+    if t.get("client_inbox"):
+        actions.append(("✅ Apply client message (%d)" % len(t["client_inbox"]), "ca:" + t["id"], "primary", None))
     if t["state"] not in ("manual", "closed", "approved"):   # also a ticket Sofia has not taken yet
         actions.append(("✋ I'll handle it", "mn:" + t["id"], "", None))
     if t["state"] in RESTARTABLE:

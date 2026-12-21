@@ -7,6 +7,8 @@ Sofia only connects OUT, so nothing on this computer is opened to the internet.
                    sofia:messages  the last messages of every feed (Sofia's and the team's)
                    sofia:seen      when Sofia last synced (the panel shows her as offline after ~1 min)
   panel -> Redis   sofia:actions   a list of what the team pressed or wrote: command / press / send
+  MRM   -> Redis   sofia:actions   also: ring (the doorbell: new or changed work, check MRM now), and send with
+                                   "client": true (a War Room client wrote on their own card)
                    sofia:viewer    when someone last had the panel open (Sofia syncs every 2 s then, else 10 s)
   Sofia -> Redis   sofia:ans:<id>  Sofia's short note for a pressed button ("Approved", "Queued: 2")
 
@@ -117,13 +119,23 @@ class Relay:
         kind, by = a.get("kind"), str(a.get("by") or "")[:120]
         ticket, thread = a.get("ticket"), a.get("thread")
         log(kind, "by", by or "?", (a.get("cmd") or a.get("data") or "")[:80])
-        if kind == "command":
+        client = bool(a.get("client"))
+        if client and kind != "send":   # a client only writes: never a command, never a button
+            return log("refused: a client's", kind, "for", ticket)
+        if kind == "ring":
+            self.chan.ring(a)
+        elif kind == "command":
             cmd = str(a.get("cmd") or "")
             if COMMAND.match(cmd):
                 self.chan.write(cmd, ticket, thread, by=by)
         elif kind == "press":
             # a button waits up to 8 s for Sofia's note: in its own thread, so the sync goes on meanwhile
             threading.Thread(target=self.press, args=(a,), daemon=True).start()
+        elif kind == "send" and client:
+            # a client's words: only text (no files yet), only on a named card; Sofia decides what happens to it
+            text = str(a.get("text") or "")[:4000]
+            if text.strip() and ticket:
+                self.chan.write(text, ticket, thread, by=by, client={"by": by, "org": str(a.get("org") or "")[:120]})
         elif kind == "send":
             text = str(a.get("text") or "")
             attachment = self.fetch(a["file"]) if a.get("file") else None

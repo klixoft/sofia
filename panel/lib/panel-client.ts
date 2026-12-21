@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // The web panel's script: the "Ask Sofia" field on top (it starts a new request), under it a board of project
-// cards in four columns that "My campaigns" raises to the top, and a drawer with one project's chat that
-// opens when a card is clicked. There is no general channel: what Sofia says about no one ticket is under the bell.
+// cards in four columns that "My campaigns" raises to the top, and a drawer that opens when a card is clicked:
+// the project's header, then the tabs Details, Brief and Creatives (its banners next to the chat with Sofia). There is no general channel: what Sofia says about no one ticket is under the bell.
 // Files go to Vercel Blob first; the banners say when Sofia's computer is offline; a team member's messages show
 // who wrote them; the signed-in address is in the header.
 import { upload } from "@vercel/blob/client";
@@ -20,6 +20,7 @@ const COLUMNS: Column[] = [
 const SEEN_KEY = "sofia:notices-seen";
 const DRAFTS_KEY = "sofia:request-drafts";
 const VIEW_KEY = "sofia:view";
+const TAB_KEY = "sofia:tab";   // the drawer's tab last opened: details, brief or creatives
 const WHO_KEY = "sofia:who";   // whose tickets the board shows: "all", "me" or a designer's e-mail
 // Until Sofia has sent MRM's designers (0.1.64 and later do, once a day) the menu shows these; then hers replace them.
 const DESIGNERS = ["Andrea", "Darlene Yanga", "Emman", "Pavel", "Shayne"];
@@ -279,8 +280,21 @@ export function start(me: Me): () => void {
   function stage(t: any) {
     stageOf = t; ask(t);
     const list = listOf(t), st = $("#stage");
-    $("#drawer").classList.toggle("wide", list.length > 0); st.hidden = !list.length;
-    if (!list.length) { if (stageKey) { stageKey = ""; st.innerHTML = ""; } return; }
+    st.hidden = false;
+    $("#dcount").textContent = list.length ? String(list.length) : "";
+    if (!list.length) {
+      // nothing built yet: say so where the banners will be, the chat stays on the right
+      const loading = t.link && banners[t.link]?.list === null;
+      const key = t.id + "|empty|" + (t.link ? (loading ? "loading" : "none") : "nolink");
+      if (key !== stageKey) {
+        stageKey = key;
+        st.innerHTML = `<div class="nobanners"><i></i><b>${loading ? "Loading the banners…" : "No banners yet"}</b><p>${
+          loading ? "Asking Flow for this campaign's banners." : t.link
+            ? "Flow has no banners in this campaign yet."
+            : "They appear here once Sofia has put the campaign into Flow. Ask her about it in the chat."}</p></div>`;
+      }
+      return;
+    }
     const key = t.id + "|" + list.map((x: any) => x.url).join("|");
     if (key === stageKey) return;
     stageKey = key;
@@ -327,6 +341,11 @@ export function start(me: Me): () => void {
       $("#dacts").querySelectorAll("[data-act]").forEach((el: any) => el.onclick = () => { const a = t.actions[+el.dataset.act]; press(a.data, null, a.confirm); });
     }
     if ($("#notebox").dataset.of !== t.id) { $("#notebox").dataset.of = t.id; noteList(); }
+    const det = detailsOf(t);
+    if ($("#pane-details").innerHTML !== det) $("#pane-details").innerHTML = det;
+    const bri = briefOf(t);
+    if ($("#pane-brief").innerHTML !== bri) $("#pane-brief").innerHTML = bri;
+    if (d.dataset.tab !== tab) showTab(tab);
     phText = "Revisions or an answer for “" + t.title + "”…";
     fitPlaceholder();
     const key = t.id + JSON.stringify(feed.map((m: any) => [m.id, m.buttons]));
@@ -339,6 +358,88 @@ export function start(me: Me): () => void {
       if (atBottom) f.scrollTop = f.scrollHeight;
     }
   }
+  // ---------- the drawer's tabs: Details, Brief, Creatives (the banners and the chat) ----------
+  let tab: string = localStorage.getItem(TAB_KEY) || "details";
+  if (!["details", "brief", "creatives"].includes(tab)) tab = "details";
+  function showTab(name: string) {
+    tab = name; localStorage.setItem(TAB_KEY, name);
+    const d = $("#drawer"); d.dataset.tab = name;
+    document.querySelectorAll<HTMLElement>("#dtabs [data-tab]").forEach((b) => {
+      const on = b.dataset.tab === name;
+      b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
+    });
+    document.querySelectorAll<HTMLElement>("#drawer .dpane").forEach((p) => { p.hidden = p.id !== "pane-" + name; });
+    if (name === "creatives") {   // sizes are 0 while hidden: measure again now
+      fit(); fitPlaceholder();
+      const f = $("#feed"); f.scrollTop = f.scrollHeight;
+    }
+  }
+  document.querySelectorAll<HTMLElement>("#dtabs [data-tab]").forEach((b) => {
+    b.onclick = () => showTab(b.dataset.tab!);
+    b.onkeydown = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      const all = [...document.querySelectorAll<HTMLElement>("#dtabs [data-tab]")], i = all.indexOf(b);
+      const next = all[(i + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
+      showTab(next.dataset.tab!); next.focus();
+    };
+  });
+  const field = (label: string, value: string) => `<div class="fld"><dt>${esc(label)}</dt><dd>${value || `<span class="nil">—</span>`}</dd></div>`;
+  const longDate = (d: string) => { const x = new Date(d); return isNaN(+x) ? esc(d) : esc(x.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "long", year: "numeric" })); };
+  const typeOf = (t: any) => (t.brief === "proactive" ? "Proactive" : /rfp/i.test(t.kind || "") ? "RFP" : "Not set");
+  const mrmId = (t: any) => String(t.id || "").split("@")[0];
+  function detailsOf(t: any) {
+    const owner = t.owner ? people().find((x) => x.email === t.owner)?.name || t.owner : "";
+    const progress = t.state === "running" && t.progress
+      ? `<section class="block"><h3>What Sofia is doing</h3><p class="pre">${linkify(t.progress)}</p></section>` : "";
+    const links = linksOf(t);
+    return `<section class="block"><h3>Ticket</h3><dl class="grid">
+        ${field("Status", esc(statusOf(t)))}
+        ${field("Type", esc(typeOf(t)))}
+        ${field("Brief", `<span class="tag ${t.brief}">${esc(t.brief_label)}</span>`)}
+        ${field("Priority", t.priority ? `<span class="pri">${gauge(t.priority)}${esc(t.priority[0].toUpperCase() + t.priority.slice(1))}</span>` : "")}
+        ${field("Due", t.due ? longDate(t.due) : "")}
+        ${field("Designer", esc(owner))}
+        ${field("Board", esc(t.board || "Design"))}
+        ${field("Revisions", t.rework ? `<span class="tag rework">Rework needed</span>` : "None asked")}
+        ${field("MRM ticket", `<code>${esc(mrmId(t))}</code>`)}
+        ${field("Last change", t.at ? esc(when(t.at)) : "")}
+      </dl></section>${progress}
+      <section class="block"><h3>Links</h3>${links ? `<div class="links big">${links}</div>` : `<p class="muted">No Flow campaign or showcase yet: they appear once Sofia has built the banners.</p>`}</section>`;
+  }
+  // The brief: its text when Sofia sends it (brief_text), else what MRM says about it.
+  function briefOf(t: any) {
+    const text = String(t.brief_text || "").trim();
+    const head = `<section class="block"><h3>Brief</h3><dl class="grid">
+        ${field("State", `<span class="tag ${t.brief}">${esc(t.brief_label)}</span>`)}
+        ${field("Type", esc(typeOf(t)))}
+        ${field("Due", t.due ? longDate(t.due) : "")}
+        ${field("MRM ticket", `<code>${esc(mrmId(t))}</code>`)}
+      </dl></section>`;
+    if (text) return head + `<section class="block doc">${briefText(text)}</section>`;
+    const why = t.brief === "notready"
+      ? "The account manager has not marked the brief ready in MRM yet. Sofia starts an RFP only once it is ready."
+      : t.brief === "proactive"
+        ? "A proactive ticket has no client brief: Sofia builds from the brand and the ticket itself."
+        : "The brief is ready in MRM. Sofia reads it there when she starts building.";
+    return head + `<section class="block"><p class="muted">${esc(why)} The brief's text itself is not sent to this panel yet.</p></section>`;
+  }
+  // a brief in plain text or light Markdown: "# Title", "## Section", "- point"; colours as small swatches
+  function briefText(text: string) {
+    let out = "", list = false;
+    const close = () => { if (list) { out += "</ul>"; list = false; } };
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.trim();
+      const sw = (l: string) => linkify(l).replace(/#[0-9a-f]{6}\b/gi, (c) => `<i class="sw" style="background:${c}" title="${c}"></i>${c}`);
+      if (!line) { close(); continue; }
+      if (line.startsWith("## ")) { close(); out += `<h4>${sw(line.slice(3))}</h4>`; }
+      else if (line.startsWith("# ")) { close(); out += `<h3>${sw(line.slice(2))}</h3>`; }
+      else if (/^[-*•] /.test(line)) { if (!list) { out += "<ul>"; list = true; } out += `<li>${sw(line.slice(2))}</li>`; }
+      else { close(); out += `<p>${sw(line)}</p>`; }
+    }
+    close();
+    return out;
+  }
+
   function closeDrawer() {
     const d = $("#drawer"); d.classList.remove("open"); d.setAttribute("aria-hidden", "true"); $("#scrim").classList.remove("open");
     stageOf = null; stageKey = ""; $("#stage").innerHTML = "";   // a playing banner stops with the window

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Onest } from "next/font/google";
 import "./panel.css";
+import { DEMO } from "@/lib/demo";
 
 const onest = Onest({ subsets: ["latin", "cyrillic"], variable: "--font", display: "swap" });
 
@@ -17,7 +18,7 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={onest.variable}>
+    <html lang="en" className={onest.variable} data-theme={DEMO ? "light" : undefined} style={DEMO ? { colorScheme: "light" } : undefined}>
       <body>{children}</body>
     </html>
   );

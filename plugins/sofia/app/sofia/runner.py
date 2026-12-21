@@ -66,7 +66,9 @@ POLL_SCHEMA = {
             "mrm_status": {"type": "string"}, "space": {"type": "string"},
             "assigned_to_id": {"type": ["string", "null"]}, "designer_id": {"type": ["string", "null"]},
             "designer_email": {"type": ["string", "null"]}, "assigned_to_email": {"type": ["string", "null"]},
-            "showcase_slug": {"type": ["string", "null"]}},
+            "showcase_slug": {"type": ["string", "null"]},
+            "company": {"type": ["string", "null"]}, "made_by": {"type": ["string", "null"]},
+            "kind": {"type": ["string", "null"]}},
         "required": ["ticket_id", "title", "assigned_to_id", "designer_id"]}},
         "me": {"type": "string"}},
     "required": ["tickets", "me"],
@@ -97,7 +99,8 @@ def poll_prompt(cfg, known=()):
         "`assigned_to_id` (the ticket's own field), `designer_id` (the user_id of the row's "
         "`space.designer`, null when that is null), `designer_email` (that designer's `email`), "
         "`assigned_to_email` (the email of the row's `assigned_to`, null when none), and `space` and "
-        "`mrm_status` = the space and status of the call that listed it. A ticket listed by two calls is returned twice.%(showcase)s\n"
+        "`mrm_status` = the space and status of the call that listed it, and the row's `company`, `made_by` and "
+        "`kind` as the tool gives them (null when a row has none). A ticket listed by two calls is returned twice.%(showcase)s\n"
         "Call no other tools and change nothing."
         % {"server": cfg["mrm_server"], "n": len(calls), "calls": "\n".join("- " + c for c in calls),
            "showcase": showcase})
@@ -338,10 +341,14 @@ def showcases_cmd(cfg, ids):
     return cmd + list(cfg.get("extra_poll_args") or [])
 
 
-def build_cmd(cfg, ticket, prompt, resume):
+def build_cmd(cfg, ticket, prompt, resume, no_mrm=False):
+    """no_mrm: a run a client's message started (War Room) gets none of the MRM connector's tools; the hand-in
+    stays Sofia's own run (handin_cmd)."""
     cmd = [cfg["claude_bin"], "-p", prompt, "--output-format", "json",
            "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
            "--append-system-prompt", PROTOCOL if cfg.get("mode") == "manual" else PROTOCOL + "\n\n" + AUTO]
+    if no_mrm:
+        cmd += ["--disallowedTools", "mcp__%s" % cfg["mrm_server"]]
     if resume:
         cmd += ["--resume", ticket["session_id"]]
     else:

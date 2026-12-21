@@ -6,7 +6,7 @@ import json
 import re
 import urllib.request
 
-API = "https://api.beepath.io/api/presentations/public/"
+API = "https://mrm-api.sofiapulse.com/api/presentations/public/"   # MRM's new name (checked by MRM 2026-12-20)
 SITE = "https://mrm.sofiapulse.com/p/"
 
 

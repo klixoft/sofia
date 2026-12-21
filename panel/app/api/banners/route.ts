@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { caller, reply } from "@/lib/api";
+import { DEMO, DEMO_LINK, DEMO_SIZES } from "@/lib/demo";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,9 @@ const kept = new Map<string, { at: number; banners: Banner[] }>();
 export async function GET(req: NextRequest) {
   const who = await caller(req);
   if (typeof who !== "string") return who;
+  if (DEMO && req.nextUrl.searchParams.get("link") === DEMO_LINK) {
+    return reply({ banners: DEMO_SIZES.map(([w, h, channel]) => ({ name: `${w}x${h} Summer Sale`, w, h, channel, url: `/api/demo-creative?w=${w}&h=${h}` })) });
+  }
   const m = LINK.exec(req.nextUrl.searchParams.get("link") ?? "");
   if (!m) return reply({ banners: [] });
   const base = `https://flow.sofiapulse.com/api/public/campaign-v2-demo/${m[1]}/${m[2]}`;
