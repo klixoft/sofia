@@ -60,7 +60,13 @@ and shares one Upstash Redis with the site. How to deploy and connect it: [panel
 **Whose tickets to show** is picked at the top: everyone, your own, or one designer. Once a day Sofia asks MRM who the
 designers are: whoever had at least 10 tickets on `Design Mockups` in the last 180 days. It is a view, not a permission:
 everyone who can sign in can pick anyone. Other designers' tickets are there
-only to be looked at: MRM lets nobody but a ticket's own designer move it, so Sofia takes only her own MRM account's.
+only to be looked at, except those of the people Sofia also works for (next paragraph).
+
+**Working for more people.** Sofia takes the tickets of the MRM account she is signed in with, and those of the designers
+in `also_for` in `config.json` (their MRM e-mails: `"also_for": ["anna@studio.com"]`, then `sofia restart`). Their tickets
+stay theirs in MRM. To hand them in, her MRM account needs MRM's “Work on any ticket” right. Each of them has their own Auto / Manual
+switch: signed in to the panel, it changes only their tickets (kept in `modes`); until they press it, their tickets
+follow the general mode. Everyone else's switch, the local panel and Telegram set the general mode.
 
 **Credits** at the top right of that panel show what the campaigns cost: one credit is $0.15 of the Claude API price
 (`credit_usd`). The counter goes down: it shows what is left of the month's balance (`credit_monthly`, 10,000), and starts again on the
@@ -76,6 +82,7 @@ what was used. The Done column lists the newest project first.
 | `Design Mockups` | `Assigned` | `Rework Needed` | `Waiting Review` |
 | `Design Production` | `Assigned` | `Sent but needs revision` | `Ready` |
 
+- The tickets of the designers in `also_for` count as hers too.
 - A ticket is yours when you are its designer on the board, or when the board has no designer and the ticket is
   assigned to you.
 - The same ticket in Production is a separate project (“… · Production”). If the ticket already has a Flow demo link

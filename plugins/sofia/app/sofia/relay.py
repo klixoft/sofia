@@ -144,7 +144,7 @@ class Relay:
 
     def press(self, a):
         try:
-            note = self.chan.press(str(a.get("data") or ""), a.get("message_id"))
+            note = self.chan.press(str(a.get("data") or ""), a.get("message_id"), by=str(a.get("by") or "")[:120])
             if a.get("id"):
                 self.redis.pipeline(["SET", "sofia:ans:" + str(a["id"]), note or "Done", "EX", "300"])
         except Exception:

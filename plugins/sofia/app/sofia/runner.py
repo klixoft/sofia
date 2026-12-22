@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from .config import board_of, boards, mrm_id
+from .config import board_of, boards, mode_of, mrm_id
 
 WINDOWS = sys.platform == "win32"
 
@@ -346,7 +346,7 @@ def build_cmd(cfg, ticket, prompt, resume, no_mrm=False):
     stays Sofia's own run (handin_cmd)."""
     cmd = [cfg["claude_bin"], "-p", prompt, "--output-format", "json",
            "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
-           "--append-system-prompt", PROTOCOL if cfg.get("mode") == "manual" else PROTOCOL + "\n\n" + AUTO]
+           "--append-system-prompt", PROTOCOL if mode_of(cfg, ticket) == "manual" else PROTOCOL + "\n\n" + AUTO]
     if no_mrm:
         cmd += ["--disallowedTools", "mcp__%s" % cfg["mrm_server"]]
     if resume:

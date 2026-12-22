@@ -151,19 +151,22 @@ class WebChannel:
             msg["document"] = {"file_id": attachment[0], "file_name": attachment[1]}
         if client:
             msg["sofia_client"] = dict(client)
+        if by:
+            msg["sofia_by"] = by   # the mode switch is personal for the designers in `also_for`
         self._push({"message": msg})
 
     def ring(self, a):
         """MRM's doorbell: new or changed work on a ticket. Sofia checks MRM soon (daemon.on_ring)."""
         self._push({"ring": {k: str(a.get(k) or "")[:300] for k in ("ticket", "event", "title", "source")}})
 
-    def press(self, data, message_id=None, wait=8):
+    def press(self, data, message_id=None, wait=8, by=None):
         """A button: under one of Sofia's messages (message_id) or on a project's card. -> Sofia's note."""
         with self.cond:
             m = next((m for m in self.messages if m["id"] == message_id), None) if message_id else None
             cid = "web-%d" % self._new_id()
         message = {"message_id": message_id, "reply_markup": {"inline_keyboard": m["buttons"]}} if m else {}
-        self._push({"callback_query": {"id": cid, "from": {"id": USER_ID}, "data": data, "message": message}})
+        self._push({"callback_query": {"id": cid, "from": {"id": USER_ID}, "data": data, "message": message,
+                                       "sofia_by": by or None}})
         end = time.time() + wait
         with self.cond:
             while cid not in self.answers and time.time() < end:
@@ -215,7 +218,7 @@ def ticket_card(t, cfg, state, now):
     board = config.board_of(cfg, t)
     waiting_click = t.get("from_mrm") and t["state"] != "running"
     if waiting_click:
-        label = "Rework: waiting for you" if (cfg.get("mode") == "manual" or state["paused"]) else "Rework: queued"
+        label = "Rework: waiting for you" if (config.mode_of(cfg, t) == "manual" or state["paused"]) else "Rework: queued"
         group = "queue" if group == "done" else group
     actions = []
     if t["state"] in ("backlog", "hold"):
@@ -296,6 +299,8 @@ def snapshot(chan, ticket=None):
         "paused": bool(state["paused"]),
         "paused_by": paused_by,
         "mode": cfg.get("mode") or "auto",
+        # who has a switch of their own: the Vercel panel shows each of them their own mode as `mode`
+        "modes": {e: config.own_mode(cfg, e) or cfg.get("mode") or "auto" for e in sorted(config.also_for(cfg))},
         "model": cfg.get("build_model"),
         "model_label": model_name(cfg.get("build_model")),
         "models": [{"value": v or "default", "label": model_name(v)} for v, _ in MODELS],

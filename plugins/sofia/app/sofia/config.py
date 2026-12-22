@@ -61,6 +61,12 @@ DEFAULTS = {
     # clients who may write on their own card through MRM (War Room, 2026-12-19): the MRM `company` of the
     # tickets they may write on. Their messages wait for someone at the studio to press "Apply client message".
     "client_companies": ["Warroom"],
+    # designers whose tickets Sofia takes too, besides those of her own MRM login (2026-12-22: she works under the
+    # team's account and still for the people named here): their MRM e-mails.
+    "also_for": [],
+    # their own auto / manual mode, set by their own switch on the Vercel panel: {"anna@studio.com": "manual"}.
+    # It is about their tickets only; with none set, their tickets follow `mode`.
+    "modes": {},
 }
 
 
@@ -148,6 +154,22 @@ def boards(cfg):
     return cfg.get("boards") or [{"space": cfg["mrm_space"], "new": cfg["mrm_status"],
                                   "rework": cfg["mrm_rework_status"], "done": cfg["mrm_review_status"],
                                   "label": ""}]
+
+
+def also_for(cfg):
+    """The designers in `also_for`, as MRM's e-mails are kept in the tickets (lower case)."""
+    return {str(e).strip().lower() for e in cfg.get("also_for") or [] if str(e).strip()}
+
+
+def own_mode(cfg, email):
+    """The mode this person set for their own tickets, or None: their tickets follow the general one."""
+    email = (email or "").strip().lower()
+    return (cfg.get("modes") or {}).get(email) if email in also_for(cfg) else None
+
+
+def mode_of(cfg, ticket=None):
+    """"auto" or "manual" for this ticket: its owner's own mode, else the general one."""
+    return own_mode(cfg, (ticket or {}).get("owner_email")) or cfg.get("mode") or "auto"
 
 
 def board_of(cfg, ticket):

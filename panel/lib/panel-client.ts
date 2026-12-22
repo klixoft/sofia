@@ -536,6 +536,7 @@ export function start(me: Me): () => void {
     pb.title = s.paused ? "Take new tickets again" : "Take no new tickets: Sofia finishes what she started and still applies your revisions";
     pb.onclick = () => command(s.paused ? "/ready" : "/pause");
     document.querySelectorAll<HTMLButtonElement>(".seg button").forEach((b) => { b.classList.toggle("on", b.dataset.mode === s.mode); b.onclick = () => { if (b.dataset.mode !== s.mode) command("/" + b.dataset.mode); }; });
+    $(".seg").title = (s.mode_own ? "For your tickets only. " : "") + "Auto: Sofia takes new tickets and Rework Needed herself. Manual: she only lists them and starts what you pick.";
     const current = s.model || "default";
     const options = s.models.map((x: any) => `<button type="button" role="radio" aria-checked="${x.value === current}" class="${x.value === current ? "on" : ""}" data-model="${esc(x.value)}">${esc(x.label)}</button>`).join("");
     if (options !== lastModels) {

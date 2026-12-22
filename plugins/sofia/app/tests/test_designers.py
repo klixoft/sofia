@@ -109,6 +109,107 @@ class OthersTest(unittest.TestCase):
         self.assertEqual(sorted(self.sofia.state["tickets"]), ["m1", "old"])
 
 
+class AlsoForTest(unittest.TestCase):
+    """0.1.70: Sofia works under the team's account and also takes the tickets of the designers in `also_for`, each
+    with an Auto / Manual switch of their own (the user 2026-12-22)."""
+    poll, cards = OthersTest.poll, OthersTest.cards
+    ANNAS = {"ticket_id": "a1", "title": "Annas RFP", "designer_id": ANNA, "designer_email": "Anna@Studio.com",
+             "space": "Design Mockups", "mrm_status": "Assigned", "reason": "proactive"}
+    MINE = {"ticket_id": "m1", "title": "Mine", "designer_id": ME, "designer_email": "me@studio.com",
+            "space": "Design Mockups", "mrm_status": "Assigned", "reason": "proactive"}
+    BENS = dict(ANNAS, ticket_id="b1", title="Bens", designer_id=BEN, designer_email="ben@studio.com")
+
+    def setUp(self):
+        OthersTest.setUp(self)
+        self.sofia.cfg.update(also_for=[" Anna@studio.com "], modes={}, allowed_user_ids=[web.USER_ID])
+        config.save_config(self.sofia.cfg)
+        self.sofia.state["first_poll_done"] = True
+        self.sofia.ensure_topic = lambda t: None
+        self.started = []
+
+        def start_run(t, feedback, **k):
+            self.started.append(t["id"])
+            t.update(state="running", inbox=[])
+            t.pop("from_mrm", None)
+        self.sofia.start_run = start_run
+
+    def states(self):
+        return {k: t["state"] for k, t in self.sofia.state["tickets"].items()}
+
+    def switch(self, mode, by):
+        """What the panel sends: relay -> WebChannel.write -> Sofia."""
+        chan = web.WebChannel(chat_id=-1)
+        chan.write("/" + mode, by=by)
+        for upd in chan.get_updates(0, timeout=0):
+            self.sofia.handle_update(upd)
+
+    def test_auto_takes_theirs_and_leaves_the_others(self):
+        self.poll([self.MINE, self.ANNAS, self.BENS])
+        self.sofia.schedule()
+        self.assertEqual(sorted(self.started), ["a1", "m1"])
+        self.assertEqual([c["id"] for c in self.cards()["others"]], ["b1"])
+        self.assertEqual({c["id"]: c["owner"] for c in self.cards()["tickets"]},
+                         {"m1": "me@studio.com", "a1": "anna@studio.com"})
+        self.poll([self.MINE, self.ANNAS, self.BENS])   # still there after the next check
+        self.assertEqual(sorted(self.states()), ["a1", "m1"])
+
+    def test_their_switch_is_about_their_tickets_only(self):
+        self.switch("manual", "ANNA@studio.com")
+        self.assertEqual(self.sofia.cfg["mode"], "auto")
+        self.assertEqual(config.load_config()["modes"], {"anna@studio.com": "manual"})   # survives a restart
+        self.poll([self.MINE, self.ANNAS])
+        self.sofia.schedule()
+        self.assertEqual(self.started, ["m1"])
+        self.assertEqual(self.states()["a1"], "backlog")
+        snap = self.cards()
+        self.assertEqual((snap["mode"], snap["modes"]), ("auto", {"anna@studio.com": "manual"}))
+        self.assertIn("take:a1", [a["data"] for c in snap["tickets"] if c["id"] == "a1" for a in c["actions"]])
+        self.switch("auto", "anna@studio.com")          # back to auto: what was only offered is taken
+        self.sofia.schedule()
+        self.assertEqual(self.started, ["m1", "a1"])
+
+    def test_the_general_switch_leaves_their_own_mode_alone(self):
+        self.switch("auto", "anna@studio.com")
+        self.switch("manual", "boss@studio.com")        # not in also_for: the general mode
+        self.assertEqual(self.sofia.cfg["mode"], "manual")
+        self.poll([self.MINE, self.ANNAS])
+        self.sofia.schedule()
+        self.assertEqual(self.started, ["a1"])
+        self.assertEqual(self.states()["m1"], "backlog")
+
+    def test_with_no_mode_of_their_own_the_general_one_counts(self):
+        self.switch("manual", None)                     # Telegram, the local panel
+        self.poll([self.ANNAS])
+        self.sofia.schedule()
+        self.assertEqual((self.started, self.states()["a1"]), ([], "backlog"))
+        self.assertEqual(self.cards()["modes"], {"anna@studio.com": "manual"})
+
+    def test_revisions_follow_the_owners_mode(self):
+        self.switch("manual", "anna@studio.com")
+        self.poll([dict(self.ANNAS, mrm_status="Rework Needed"), dict(self.MINE, mrm_status="Rework Needed")])
+        self.sofia.schedule()
+        self.assertEqual(self.started, ["m1"])
+        self.assertEqual({c["id"]: c["label"] for c in self.cards()["tickets"]}["a1"], "Rework: waiting for you")
+        self.switch("auto", "anna@studio.com")
+        self.sofia.schedule()
+        self.assertEqual(self.started, ["m1", "a1"])
+
+    def test_a_session_is_told_its_owners_mode(self):
+        self.sofia.cfg["modes"] = {"anna@studio.com": "manual"}
+        def prompt(owner):
+            cmd = runner.build_cmd(self.sofia.cfg, {"id": "x", "title": "T", "session_id": "s", "owner_email": owner}, "p", False)
+            return cmd[cmd.index("--append-system-prompt") + 1]
+        self.assertNotIn(runner.AUTO, prompt("anna@studio.com"))
+        self.assertIn(runner.AUTO, prompt("me@studio.com"))
+
+    def test_a_mode_of_someone_no_longer_named_is_ignored(self):
+        self.sofia.cfg.update(also_for=[], modes={"anna@studio.com": "manual"})
+        config.save_config(self.sofia.cfg)
+        self.poll([self.ANNAS])
+        self.assertEqual(self.states(), {})
+        self.assertEqual(self.cards()["modes"], {})
+
+
 class DesignersTest(unittest.TestCase):
     """MRM's designers, for the panel's person picker (the user 2026-12-16)."""
     setUp = OthersTest.setUp
