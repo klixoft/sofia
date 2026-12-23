@@ -13,14 +13,15 @@ from .config import board_of, boards, mode_of, mrm_id
 
 WINDOWS = sys.platform == "win32"
 
+KIT_DECIDES = "- How to build, what to build, which Flow tools: banner-kit decides (references/mrm-ticket.md).\n"
+
 # Added to every build session. It changes nothing in banner-kit: it only tells the
 # session how to talk to a person who is not at the computer.
 PROTOCOL = """You are run by Sofia, an unattended dispatcher. Nobody is at this computer.
 The user reads ONLY your final message of each turn, in Sofia's chat (Telegram or her web panel), and answers there.
 - Never use AskUserQuestion or wait for a click. If you truly cannot continue without the user,
   end the turn with the question in your final message.
-- How to build, what to build, which Flow tools: banner-kit decides (references/mrm-ticket.md).
-- Final message: ENGLISH ONLY, always (a hard rule): whatever language the user writes in, and even where
+""" + KIT_DECIDES + """- Final message: ENGLISH ONLY, always (a hard rule): whatever language the user writes in, and even where
   banner-kit or any other skill says to talk to the user in Russian. Every question, report and status
   line Sofia shows is in English. Plain text, short, no markdown tables. List stand-ins and open gaps.
 - Your turn ends ONLY when the work is finished or you truly need the user. While a subagent or a
@@ -122,11 +123,40 @@ def mine(row, me):
 
 KIT_FILE = "~/.banner-kit/skills/banner-brief/references/mrm-ticket.md"
 
+# A ticket with the mark [ad audit] in its title (the user 2026-12-23): the client sent their own ad and it is improved by
+# another plugin, ad-enhancer. Such a ticket never reaches banner-kit, and every other ticket never reaches ad-enhancer.
+AD_MARK = re.compile(r"\[\s*ad[\s_-]*audit\s*\]", re.I)
+AD_SKILL = "/ad-enhancer:ad-audit"
+AD_DECIDES = (
+    "- How to build, what to build, which Flow tools: the skill " + AD_SKILL + " decides. This ticket is marked "
+    "[ad audit]: ONLY that service. banner-kit is not used and no other banners are made.\n"
+    "- No ad of the client in the ticket, or a file that skill cannot take: make nothing instead of it. End with "
+    "SOFIA_STATUS: failed in auto mode, question in manual mode, and name the file that is needed.\n")
+AD_MISSING = (
+    "This ticket is marked [ad audit], and the ad-enhancer plugin is not installed on this computer, so I did not start "
+    "it. Install it: claude plugin marketplace add ppavlushka/ad-enhancer, then claude plugin install "
+    "ad-enhancer@ad-enhancer-marketplace, then its setup. After that send /restart here for a new ticket, or your "
+    "revisions again.")
+
+
+def ad_audit(ticket):
+    return bool(AD_MARK.search(ticket.get("title") or ""))
+
+
+def ad_enhancer_installed():
+    base = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
+    try:
+        with open(os.path.join(base, "plugins", "installed_plugins.json"), encoding="utf-8") as f:
+            return any(name.startswith("ad-enhancer@") for name in json.load(f).get("plugins") or {})
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 # Sofia is only the secretary (the user 2026-11-30): she passes the ticket's facts and the user's words; HOW to build,
 # which route, templates and Flow tools is banner-kit's decision (KIT_FILE), never written here.
 REVISION_NOTE = (
     "A message from the user about the campaign you already delivered for this ticket%(link)s. "
-    "Work by " + KIT_FILE + " § A message from the user after delivery.")
+    "Work by %(how)s.")
 
 
 def project_slug(ticket, cfg):
@@ -170,7 +200,8 @@ def project_note(ticket, cfg):
 
 
 def revision_note(ticket):
-    return REVISION_NOTE % {"link": (" (" + ticket["link"] + ")") if ticket.get("link") else ""}
+    how = AD_SKILL + " § A revision" if ad_audit(ticket) else KIT_FILE + " § A message from the user after delivery"
+    return REVISION_NOTE % {"how": how, "link": (" (" + ticket["link"] + ")") if ticket.get("link") else ""}
 
 
 def ticket_line(ticket, cfg):
@@ -186,18 +217,23 @@ def ticket_line(ticket, cfg):
 
 def rework_prompt(ticket, cfg, fresh_session):
     """The ticket came back with revisions (Rework Needed / Sent but needs revision)."""
+    ad = ad_audit(ticket)
     text = ("%(ticket)s is back in %(status)s: the client sent revisions to the delivered campaign%(link)s.\n"
-            "%(project)sWork by %(kit)s § Revisions."
+            "%(project)sWork by %(how)s."
             % {"ticket": ticket_line(ticket, cfg), "status": board_of(cfg, ticket)["rework"],
-               "project": project_note(ticket, cfg), "kit": KIT_FILE,
+               "project": "" if ad else project_note(ticket, cfg),   # ad-enhancer keeps and finds its own projects
+               "how": AD_SKILL + " § A revision" if ad else KIT_FILE + " § Revisions",
                "link": (" " + ticket["link"]) if ticket.get("link") else ""})
     if fresh_session:
-        text = ("/banner-kit:banner-brief Revisions for an existing project (this is not a new "
-                "build).\n" + text)
+        text = ("%s Revisions for an existing project (this is not a new "
+                "build).\n" % (AD_SKILL if ad else "/banner-kit:banner-brief") + text)
     return text
 
 
 def build_prompt(ticket, cfg):
+    if ad_audit(ticket):
+        return ("%s %s.\nThe client's own ad is in this ticket. Improve it and put it into Flow: work by the skill's "
+                "§ A ticket." % (AD_SKILL, ticket_line(ticket, cfg)))
     return ("/banner-kit:banner-brief %s.\nBuild it and put it into Flow — work by %s."
             % (ticket_line(ticket, cfg), KIT_FILE))
 
@@ -344,9 +380,10 @@ def showcases_cmd(cfg, ids):
 def build_cmd(cfg, ticket, prompt, resume, no_mrm=False):
     """no_mrm: a run a client's message started (War Room) gets none of the MRM connector's tools; the hand-in
     stays Sofia's own run (handin_cmd)."""
+    protocol = PROTOCOL.replace(KIT_DECIDES, AD_DECIDES) if ad_audit(ticket) else PROTOCOL
     cmd = [cfg["claude_bin"], "-p", prompt, "--output-format", "json",
            "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
-           "--append-system-prompt", PROTOCOL if mode_of(cfg, ticket) == "manual" else PROTOCOL + "\n\n" + AUTO]
+           "--append-system-prompt", protocol if mode_of(cfg, ticket) == "manual" else protocol + "\n\n" + AUTO]
     if no_mrm:
         cmd += ["--disallowedTools", "mcp__%s" % cfg["mrm_server"]]
     if resume:

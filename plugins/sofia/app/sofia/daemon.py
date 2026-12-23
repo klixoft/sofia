@@ -1268,6 +1268,9 @@ class Sofia:
             self.start_run(t, None)
 
     def start_run(self, t, feedback, nudge=None, reboot=False):
+        if runner.ad_audit(t) and not runner.ad_enhancer_installed():
+            t.update(state="failed", inbox=[])
+            return self.say(runner.AD_MISSING, t)
         resume = bool(t.get("built")) or reboot   # reboot: the same session, even one that built nothing yet
         if resume and not reboot and t.get("revision") and not runner.transcript_path(t.get("session_id")):
             resume = False   # the old session is gone (another computer, cleaned up): a new one

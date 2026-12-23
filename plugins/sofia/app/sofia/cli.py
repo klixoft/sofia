@@ -141,6 +141,8 @@ def cmd_doctor(_args):
         check("banner-kit plugin is installed",
               any("banner-kit" in name for _r, dirs, _f in os.walk(plugins) for name in dirs),
               "claude plugin install banner-kit@banner-kit-marketplace")
+        if not runner.ad_enhancer_installed():   # only [ad audit] tickets need it: a note, not a failure
+            print("  · ad-enhancer plugin is not installed: tickets marked [ad audit] will not start here")
     check("Banner folder", os.path.isdir(cfg["workspace"]), cfg["workspace"])
     if WINDOWS:
         check("Git Bash (Claude Code needs it on Windows)", bool(git_bash()),
