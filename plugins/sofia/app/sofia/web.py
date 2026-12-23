@@ -245,6 +245,7 @@ def ticket_card(t, cfg, state, now):
         "progress": t.get("progress_text") or "", "listed": t.get("listed", True),
         "owner": t.get("owner_email") or my_email(state),
         "at": max(t.get("approved_at") or 0, t.get("closed_at") or 0, started, t.get("first_seen") or 0),
+        "created": t.get("created_at") or t.get("first_seen") or 0,
         "actions": [{"text": a, "data": d, "style": s, "confirm": c} for a, d, s, c in actions],
     }
 
@@ -286,6 +287,8 @@ def snapshot(chan, ticket=None):
     prio = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
     cards.sort(key=lambda c: (prio.get(c["priority"].lower(), 2), c["due"] or "9999", c["title"].lower()))
     done = sorted([c for c in cards if c["group"] == "done"], key=lambda c: -c["at"])[:DONE_SHOWN]
+    # the last 30 worked on, shown by when the ticket was created, the newest on top (the user 2026-12-23)
+    done.sort(key=lambda c: -c["created"])
     cards = [c for c in cards if c["group"] != "done"] + done
     paused_by = state.get("paused_by")
     last_poll = state.get("last_poll") or 0

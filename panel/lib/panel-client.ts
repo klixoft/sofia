@@ -562,8 +562,8 @@ export function start(me: Me): () => void {
     if ($("#banners").innerHTML !== b) $("#banners").innerHTML = b;
     const running = shown.filter((t: any) => t.state === "running").length;
     const html = COLUMNS.map((col) => {
-      // Done: the newest on top (the user 2026-12-18), by when it was handed in or last worked on; the others by due date
-      const ts = shown.filter((t: any) => col.groups.includes(t.group)).sort(col.key === "done" ? (a: any, b: any) => (b.at || 0) - (a.at || 0) : byDue);
+      // Done: by when the ticket was created, the newest on top (the user 2026-12-23); the others by due date
+      const ts = shown.filter((t: any) => col.groups.includes(t.group)).sort(col.key === "done" ? (a: any, b: any) => (b.created || b.at || 0) - (a.created || a.at || 0) : byDue);
       const mine = (col.key === "todo" && (whose === "all" || whose === "me") ? drafts() : []).sort(byDue);
       const untaken = ts.filter((t: any) => t.group === "new" && !t.view).length;
       const count = col.key === "work" && !person ? `${running} of ${s.max_parallel}` : String(ts.length + mine.length);

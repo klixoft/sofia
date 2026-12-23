@@ -1,4 +1,5 @@
 """Settings and state of Sofia. Everything lives in one folder: ~/.sofia (or $SOFIA_HOME)."""
+import datetime
 import json
 import os
 import tempfile
@@ -177,6 +178,15 @@ def board_of(cfg, ticket):
     all_boards = boards(cfg)
     space = (ticket or {}).get("space")
     return next((b for b in all_boards if b["space"] == space), all_boards[0])
+
+
+def when(stamp):
+    """MRM's time ("2026-12-23T01:02:25.166375+00:00") as seconds, or None."""
+    try:
+        at = datetime.datetime.fromisoformat(str(stamp).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (at if at.tzinfo else at.replace(tzinfo=datetime.timezone.utc)).timestamp()
 
 
 def mrm_id(ticket):

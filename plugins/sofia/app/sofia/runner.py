@@ -68,7 +68,7 @@ POLL_SCHEMA = {
             "designer_email": {"type": ["string", "null"]}, "assigned_to_email": {"type": ["string", "null"]},
             "showcase_slug": {"type": ["string", "null"]},
             "company": {"type": ["string", "null"]}, "made_by": {"type": ["string", "null"]},
-            "kind": {"type": ["string", "null"]}},
+            "kind": {"type": ["string", "null"]}, "created_at": {"type": ["string", "null"]}},
         "required": ["ticket_id", "title", "assigned_to_id", "designer_id"]}},
         "me": {"type": "string"}},
     "required": ["tickets", "me"],
@@ -99,8 +99,8 @@ def poll_prompt(cfg, known=()):
         "`assigned_to_id` (the ticket's own field), `designer_id` (the user_id of the row's "
         "`space.designer`, null when that is null), `designer_email` (that designer's `email`), "
         "`assigned_to_email` (the email of the row's `assigned_to`, null when none), and `space` and "
-        "`mrm_status` = the space and status of the call that listed it, and the row's `company`, `made_by` and "
-        "`kind` as the tool gives them (null when a row has none). A ticket listed by two calls is returned twice.%(showcase)s\n"
+        "`mrm_status` = the space and status of the call that listed it, and the row's `company`, `made_by`, "
+        "`kind` and `created_at` as the tool gives them (null when a row has none). A ticket listed by two calls is returned twice.%(showcase)s\n"
         "Call no other tools and change nothing."
         % {"server": cfg["mrm_server"], "n": len(calls), "calls": "\n".join("- " + c for c in calls),
            "showcase": showcase})

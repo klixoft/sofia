@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -66,6 +67,21 @@ class OthersTest(unittest.TestCase):
         self.assertEqual([c["owner"] for c in s["tickets"]], ["me@studio.com"])
         self.poll([])                                                      # an empty answer: the last list stays
         self.assertEqual(len(self.cards()["others"]), 2)
+
+    def test_done_is_ordered_by_creation(self):
+        """The user 2026-12-23: Done shows the newest created ticket on top, also when an old one was just revised."""
+        rows = [dict(self.ROWS[0], ticket_id=i, title=i, created_at=c) for i, c in (
+            ("old", "2026-12-01T10:00:00.5+00:00"), ("new", "2026-12-20T10:00:00Z"), ("mid", "2026-12-10T10:00:00+00:00"))]
+        self.poll(rows)
+        now = time.time()
+        for i, closed in (("old", now), ("new", now - 7200), ("mid", now - 3600)):
+            self.sofia.state["tickets"][i].update(state="closed", closed_at=closed)
+        self.assertEqual([c["id"] for c in self.cards()["tickets"]], ["new", "mid", "old"])
+        kept = self.sofia.state["tickets"]["old"]["created_at"]
+        self.poll([dict(rows[0], created_at=None)])                        # an answer without it: the date stays
+        self.assertEqual(self.sofia.state["tickets"]["old"]["created_at"], kept)
+        self.assertIsNone(config.when("yesterday"))
+        self.assertIn("created_at", runner.poll_prompt(self.cfg))
 
     def test_before_the_first_check_the_panel_knows_it_is_not_asked_yet(self):
         s = self.cards()

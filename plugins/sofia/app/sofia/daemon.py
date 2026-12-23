@@ -1017,6 +1017,8 @@ class Sofia:
                       "company": item.get("company"), "made_by": item.get("made_by"), "mrm_kind": item.get("kind")}
             if runner.owner(item)[1]:
                 fields["owner_email"] = runner.owner(item)[1]
+            if config.when(item.get("created_at")):
+                fields["created_at"] = config.when(item["created_at"])   # Done is ordered by it
             if showcase.address(item.get("showcase_slug")):
                 fields["showcase"] = showcase.address(item.get("showcase_slug"))
             known = self.state["tickets"].get(tid)
