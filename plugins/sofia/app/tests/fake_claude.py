@@ -2,9 +2,20 @@
 """Pretends to be `claude -p`: records how it was called and prints a canned JSON result."""
 import json, os, sys
 args = sys.argv[1:]
+prompt = args[args.index("-p") + 1]
+if "get_brief once with" in prompt:   # the look for [ad audit] before a build: its own log, it is not a build
+    with open(os.environ["FAKE_CLAUDE_LOG"] + ".briefs", "a") as f:
+        f.write(prompt + "\n")
+    if os.environ.get("FAKE_BRIEF") == "UNREAD":
+        print(json.dumps([{"type": "result", "is_error": True, "result": "MRM is not connected"}]))
+        sys.exit(1)
+    text = json.dumps({"source_brief": os.environ.get("FAKE_BRIEF", "Three banners, please"), "content": ""})
+    print(json.dumps([{"type": "user", "message": {"content": [
+        {"type": "tool_result", "content": [{"type": "text", "text": text}]}]}},
+        {"type": "result", "is_error": False, "result": "done"}]))
+    sys.exit(0)
 with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
     f.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
-prompt = args[args.index("-p") + 1]
 if "--mcp-config" in args:   # the Lobby's campaign chat (sofia/lobby.py): say whose token the session got
     mcp = json.load(open(args[args.index("--mcp-config") + 1]))
     auth = mcp["mcpServers"]["mrm"]["headers"]["Authorization"]

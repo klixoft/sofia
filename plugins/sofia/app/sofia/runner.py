@@ -123,15 +123,19 @@ def mine(row, me):
 
 KIT_FILE = "~/.banner-kit/skills/banner-brief/references/mrm-ticket.md"
 
-# A ticket with the mark [ad audit] in its title (the user 2026-12-23): the client sent their own ad and it is improved by
-# another plugin, ad-enhancer. Such a ticket never reaches banner-kit, and every other ticket never reaches ad-enhancer.
-AD_MARK = re.compile(r"\[\s*ad[\s_-]*audit\s*\]", re.I)
+# A ticket with the mark [ad audit] in its BRIEF (the user 2026-12-24; its title counts too): the client sent their own ad
+# and it is improved by another plugin, ad-enhancer. Such a ticket never reaches banner-kit, and every other ticket never
+# reaches ad-enhancer. Sofia has the brief read once before the first build (mark_cmd) and the answer stays on the ticket.
+AD_MARK = re.compile(r"\[[\s\\]*ad[\s_-]*audit[\s\\]*\]", re.I)   # \\ : an AI brief is markdown, "\\[ad audit\\]"
 AD_SKILL = "/ad-enhancer:ad-audit"
 AD_DECIDES = (
     "- How to build, what to build, which Flow tools: the skill " + AD_SKILL + " decides. This ticket is marked "
     "[ad audit]: ONLY that service. banner-kit is not used and no other banners are made.\n"
     "- No ad of the client in the ticket, or a file that skill cannot take: make nothing instead of it. End with "
     "SOFIA_STATUS: failed in auto mode, question in manual mode, and name the file that is needed.\n")
+AD_UNREAD = (
+    "- Sofia could not read this ticket's brief before starting you. If the brief has the mark [ad audit], do not go on "
+    "with banner-kit and make no ordinary banners: work by the skill " + AD_SKILL + " only.\n")
 AD_MISSING = (
     "This ticket is marked [ad audit], and the ad-enhancer plugin is not installed on this computer, so I did not start "
     "it. Install it: claude plugin marketplace add ppavlushka/ad-enhancer, then claude plugin install "
@@ -140,7 +144,53 @@ AD_MISSING = (
 
 
 def ad_audit(ticket):
+    if ticket.get("ad_audit") is not None:   # decided from the brief before the first build
+        return ticket["ad_audit"]
     return bool(AD_MARK.search(ticket.get("title") or ""))
+
+
+def mark_cmd(cfg, ticket):
+    """One read-only run that only fetches the brief. The mark is looked for by brief_mark() in MRM's own answer, not by
+    the model."""
+    tool = "mcp__%s__get_brief" % cfg["mrm_server"]
+    cmd = [cfg["claude_bin"], "-p",
+           "Call %s once with ticket_id='%s' (load it with ToolSearch if it is deferred). Then answer with the one "
+           "word: done. Call no other tools and change nothing." % (tool, mrm_id(ticket)),
+           "--output-format", "json", "--verbose",   # verbose: the tool's answer is in the output too
+           "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
+           # the session is kept: a long brief is saved in its folder, and an unkept one deletes it before we read it
+           "--allowedTools", tool]
+    if cfg.get("poll_model"):
+        cmd += ["--model", cfg["poll_model"]]
+    return cmd + list(cfg.get("extra_poll_args") or [])
+
+
+def brief_mark(out_path):
+    """mark_cmd's output -> True / False: the brief (the client's text, the AI brief, the linked Google Docs) has the
+    mark or not. None: the brief was not read."""
+    try:
+        with open(out_path, encoding="utf-8", errors="replace") as f:
+            messages = json.load(f)
+    except (OSError, ValueError):
+        return None
+    for message in messages if isinstance(messages, list) else []:
+        content = (message.get("message") or {}).get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
+                continue
+            answer = block.get("content")
+            text = answer if isinstance(answer, str) else "".join(
+                a.get("text") or "" for a in answer or [] if isinstance(a, dict))
+            saved = re.search(r"saved to (.+?\.(?:txt|json))", text) if "exceeds maximum" in text[:300] else None
+            if saved:   # a long answer is kept in a file, only its path is in the output
+                try:
+                    with open(saved.group(1), encoding="utf-8", errors="replace") as f:
+                        text = f.read()
+                except OSError:
+                    return None
+            if '"source_brief"' in text:
+                return bool(AD_MARK.search(text))
+    return None
 
 
 def ad_enhancer_installed():
@@ -377,10 +427,16 @@ def showcases_cmd(cfg, ids):
     return cmd + list(cfg.get("extra_poll_args") or [])
 
 
+def protocol_for(ticket):
+    if ad_audit(ticket):
+        return PROTOCOL.replace(KIT_DECIDES, AD_DECIDES)
+    return PROTOCOL.replace(KIT_DECIDES, KIT_DECIDES + AD_UNREAD) if ticket.get("brief_unread") else PROTOCOL
+
+
 def build_cmd(cfg, ticket, prompt, resume, no_mrm=False):
     """no_mrm: a run a client's message started (War Room) gets none of the MRM connector's tools; the hand-in
     stays Sofia's own run (handin_cmd)."""
-    protocol = PROTOCOL.replace(KIT_DECIDES, AD_DECIDES) if ad_audit(ticket) else PROTOCOL
+    protocol = protocol_for(ticket)
     cmd = [cfg["claude_bin"], "-p", prompt, "--output-format", "json",
            "--permission-mode", cfg["permission_mode"], "--permission-prompts", "none",
            "--append-system-prompt", protocol if mode_of(cfg, ticket) == "manual" else protocol + "\n\n" + AUTO]

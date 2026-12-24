@@ -531,7 +531,7 @@ class Sofia:
             self.kill(t)
             del self.procs[t["id"]]
         for key in ("built", "session_id", "link", "pid", "out", "approved_at", "last_activity",
-                    "handed_in"):
+                    "handed_in", "ad_audit", "brief_unread"):
             t.pop(key, None)
         t["inbox"] = []
         t["state"] = "queued"
@@ -1222,7 +1222,7 @@ class Sofia:
                 t.get("first_seen", 0))
 
     def running_builds(self):
-        return [k for k in self.procs if k not in ("poll", "showcases", "designers") and not k.startswith("handin:")]
+        return [k for k in self.procs if k not in ("poll", "showcases", "designers") and not k.startswith(("handin:", "mark:"))]
 
     def schedule(self):
         waiting = self.state.get("pause_waiting")
@@ -1234,7 +1234,8 @@ class Sofia:
         # starts at once, however many are running (the user 2026-12-04: «сколько я запускаю — столько и
         # работает»).
         def full():
-            return len(self.running_builds()) >= self.cfg["max_parallel"]
+            reading = [k for k in self.procs if k.startswith("mark:")]
+            return len(self.running_builds()) + len(reading) >= self.cfg["max_parallel"]
         tickets = self.state["tickets"].values()
         with_feedback = [t for t in tickets
                          if t.get("inbox") and t["id"] not in self.procs and t["state"] in IDLE_STATES
@@ -1267,13 +1268,40 @@ class Sofia:
                 continue
             self.start_run(t, None)
 
+    # ---------- the mark [ad audit] in the brief: which plugin builds the ticket ----------
+
+    def read_mark(self, t):
+        """-> True: known, go on. False: the brief is being read (about 15 seconds, once per ticket)."""
+        if runner.ad_audit(t):   # already in the title
+            t["ad_audit"] = True
+            return True
+        key = "mark:" + t["id"]
+        if key not in self.procs:
+            try:
+                self.procs[key] = runner.start(runner.mark_cmd(self.cfg, t), config.home(),
+                                               config.path("runs", t["id"], "mark.json"))
+            except OSError:   # Claude Code does not start: the build itself reports it
+                self.finish_mark(t, None)
+                return True
+        return False
+
+    def finish_mark(self, t, found):
+        if found is None and not t.pop("mark_retried", False):
+            t["mark_retried"] = True
+            return   # once more, on the next tick
+        t.pop("mark_retried", None)
+        t["ad_audit"], t["brief_unread"] = bool(found), found is None
+        log("brief of", t["title"], "->", {True: "[ad audit]", False: "no mark", None: "not read"}[found])
+
     def start_run(self, t, feedback, nudge=None, reboot=False):
-        if runner.ad_audit(t) and not runner.ad_enhancer_installed():
-            t.update(state="failed", inbox=[])
-            return self.say(runner.AD_MISSING, t)
         resume = bool(t.get("built")) or reboot   # reboot: the same session, even one that built nothing yet
         if resume and not reboot and t.get("revision") and not runner.transcript_path(t.get("session_id")):
             resume = False   # the old session is gone (another computer, cleaned up): a new one
+        if not resume and t.get("ad_audit") is None and not self.read_mark(t):
+            return   # the ticket waits as it is; the next tick after the answer starts it
+        if runner.ad_audit(t) and not runner.ad_enhancer_installed():
+            t.update(state="failed", inbox=[])
+            return self.say(runner.AD_MISSING, t)
         if reboot:
             t["reboot_resumed"] = True   # once per run: dying again is a failure, as before
         else:
@@ -1381,6 +1409,10 @@ class Sofia:
                         log("showcase lookup", stuck)
                     elif key == "designers":
                         log("designer list", stuck)
+                    elif key.startswith("mark:"):
+                        marked = self.state["tickets"].get(key[len("mark:"):])
+                        if marked:
+                            self.finish_mark(marked, None)
                     else:
                         handed = self.state["tickets"].get(key[len("handin:"):])
                         if handed:
@@ -1403,6 +1435,10 @@ class Sofia:
                 self.finish_showcases(code)
             elif key == "designers":
                 self.finish_designers(code)
+            elif key.startswith("mark:"):
+                marked = self.state["tickets"].get(key[len("mark:"):])
+                if marked:
+                    self.finish_mark(marked, runner.brief_mark(config.path("runs", marked["id"], "mark.json")))
             elif key.startswith("handin:"):
                 handed = self.state["tickets"].get(key[len("handin:"):])
                 if handed:

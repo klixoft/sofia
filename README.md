@@ -91,8 +91,10 @@ what was used. The Done column lists the newest project first.
 - A ticket that is missing from your MRM list in two checks in a row (for example, you moved it yourself) is closed in
   Sofia's own journal only, with a message about it. If it comes back, she carries on.
 
-**Tickets marked `[ad audit]`.** The mark in the ticket's title (any case) means the client sent their own ad and wants it
-improved. Sofia gives such a ticket, and all its revisions, to the `ad-enhancer` plugin (`/ad-enhancer:ad-audit`), and
+**Tickets marked `[ad audit]`.** The mark in the ticket's brief (any case; the title counts too) means the client sent
+their own ad and wants it improved. Before the first build of a ticket Sofia has its brief read once (about 15 seconds):
+the client's text, the AI brief and the linked Google Docs that MRM can read. The answer is kept for the ticket's
+revisions; `/restart` reads the brief again. Sofia gives such a ticket, and all its revisions, to the `ad-enhancer` plugin (`/ad-enhancer:ad-audit`), and
 nothing else is made for it. The client's ad must be in the ticket (an attachment or a link); without it the ticket is
 marked failed (in manual mode: a question) with the file that is needed. On a computer without that plugin the ticket does not start, and Sofia says how to install
 it. Every ticket without the mark goes to banner-kit as before.

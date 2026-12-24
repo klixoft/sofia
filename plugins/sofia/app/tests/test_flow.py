@@ -438,8 +438,7 @@ class FlowTest(unittest.TestCase):
         self.set_tickets([{"ticket_id": k, "title": "STALLS " + k} for k in "abc"])
         self.spin(lambda: len(tickets) == 3)
         self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "takeall", "message": {"message_id": 1}})
-        self.sofia.tick(tg_timeout=0)
-        self.assertEqual([self.state(k) for k in "abc"], ["running"] * 3)   # max_parallel is 1
+        self.spin(lambda: [self.state(k) for k in "abc"] == ["running"] * 3)   # max_parallel is 1; the briefs are read first
         threads = [tickets[k].get("thread_id") for k in "abc"]
         self.assertEqual(len(set(threads) - {None}), 3)
         taken = [m for m in self.fake.sent() if m["text"].startswith("Taken: STALLS")]
@@ -450,7 +449,9 @@ class FlowTest(unittest.TestCase):
         self.set_tickets([{"ticket_id": k, "title": "STALLS " + k} for k in "abc"])
         self.spin(lambda: len(tickets) == 3)
         self.queue_as_sofia()
-        self.sofia.tick(tg_timeout=0)
+        most = []   # a brief being read holds a place too, so reading never lets more than the limit start
+        self.spin(lambda: most.append(len(self.sofia.procs)) or "running" in [self.state(k) for k in "abc"])
+        self.assertEqual(max(most), 1)
         self.assertEqual(sorted(self.state(k) for k in "abc"), ["queued", "queued", "running"])
 
     def test_a_project_that_lived_in_the_group_gets_its_topic(self):
@@ -683,8 +684,7 @@ class SoftPauseTest(FlowTest):
         tickets = self.sofia.state["tickets"]
         self.spin(lambda: len(tickets) == 2)
         self.fake.push(callback_query={"id": "c1", "from": {"id": USER}, "data": "take:t-high", "message": {"message_id": 1}})
-        self.sofia.tick(tg_timeout=0)
-        self.assertIn("t-high", self.sofia.procs)                     # building
+        self.spin(lambda: "t-high" in self.sofia.procs)               # building
         self.fake.push(message={"message_id": 700, "chat": {"id": CHAT}, "from": {"id": USER}, "text": "/pause"})
         self.sofia.tick(tg_timeout=0)
         said = [m["text"] for m in self.fake.sent()]
